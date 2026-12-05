@@ -1,0 +1,14 @@
+{
+  "extraKnownMarketplaces": {
+    "healthcare": {
+      "source": { "source": "github", "repo": "anthropics/healthcare" }
+    },
+    "fhir-developer-skills": {
+      "source": { "source": "github", "repo": "PhenoML/ClaudeFHIRSkill" }
+    }
+  },
+  "enabledPlugins": {
+    "healthcare@healthcare": true,
+    "fhir-developer-skills@fhir-developer-skills": true
+  }
+}
