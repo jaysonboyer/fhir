@@ -53,6 +53,7 @@ explanation is a different skill from producing one under time pressure.
 | 8 | [Architecture and design questions](08-architecture-and-design.md) | How to answer "design a system that..." questions |
 | 9 | [Question bank with answers](09-question-bank.md) | Self-test for every module, plus a mock interview |
 | 10 | [Running SMART apps and CDS services in production](10-ehr-embedded-production.md) | Multi-tenant configuration, EHR vendor differences, CDS Hooks security, ordering resources, go-lives, monitoring, and a coding track |
+| — | [Lab order and result relationships](lab-order-result-relationships.md) | How ServiceRequest, Specimen, Observation and DiagnosticReport link a lab order and its results to a Patient |
 | — | [Glossary](glossary.md) | Every term in this course, in one place |
 
 ## How long it takes

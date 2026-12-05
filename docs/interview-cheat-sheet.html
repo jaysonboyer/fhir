@@ -1,0 +1,288 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>FHIR Interview Cheat Sheet</title>
+<style>
+  @page { size: letter; margin: 0.4in; }
+  * { box-sizing: border-box; }
+  body { font: 7.6pt/1.28 -apple-system, "Helvetica Neue", Arial, sans-serif; color: #111; margin: 0; }
+  .page { columns: 3; column-gap: 0.18in; column-rule: 0.5pt solid #ccc; height: 10.1in; break-after: page; }
+  .page:last-child { break-after: auto; }
+  header { column-span: all; display: flex; justify-content: space-between; align-items: baseline;
+           border-bottom: 1.5pt solid #111; margin-bottom: 5pt; padding-bottom: 2pt; }
+  header h1 { font-size: 13pt; margin: 0; }
+  header span { font-size: 7pt; color: #555; }
+  section { break-inside: avoid; margin-bottom: 6pt; }
+  h2 { font-size: 8.6pt; margin: 0 0 2pt; padding: 1pt 3pt; background: #222; color: #fff; }
+  ul { margin: 0; padding-left: 10pt; }
+  li { margin: 0.5pt 0; }
+  p { margin: 1pt 0; }
+  table { width: 100%; border-collapse: collapse; font-size: 7.2pt; }
+  th, td { text-align: left; vertical-align: top; padding: 0.8pt 2pt; border-bottom: 0.4pt solid #ccc; }
+  th { background: #eee; }
+  code { font: 6.9pt Menlo, Consolas, monospace; background: #f1f1f1; padding: 0 1pt; }
+  pre { font: 6.6pt/1.3 Menlo, Consolas, monospace; background: #f4f4f4; margin: 2pt 0; padding: 2pt 3pt; white-space: pre; }
+  b { font-weight: 650; }
+</style>
+</head>
+<body>
+
+<div class="page">
+<header><h1>FHIR Interview Cheat Sheet: Foundations</h1><span>FHIR R4 (4.0.1) · page 1 of 2</span></header>
+
+<section>
+<h2>One-line answers</h2>
+<ul>
+  <li><b>FHIR:</b> an HL7 standard of small typed records (resources) in JSON/XML plus a REST API. Ordinary web tech.</li>
+  <li><b>v2 vs C-CDA vs FHIR:</b> v2 = pipe-delimited event messages inside hospitals. C-CDA = whole XML documents between orgs. FHIR = individual resources over REST (also messages, documents, notifications).</li>
+  <li><b>Why R4:</b> US rules reference R4 guides; EHR vendors serve R4. Adoption follows regulation.</li>
+  <li><b>Normative</b> = backward compatible promise. <b>FMM 0–5</b> = maturity of non-normative content.</li>
+  <li><b>Implementation guide:</b> profiles + extensions + value sets narrowing FHIR for a country/use case (US Core).</li>
+</ul>
+</section>
+
+<section>
+<h2>Versions</h2>
+<table>
+<tr><th>Version</th><th>Year</th><th>Status</th></tr>
+<tr><td>DSTU2 / STU3</td><td>2015 / 2017</td><td>Legacy, old tutorials</td></tr>
+<tr><td><b>R4 4.0.1</b></td><td>2019</td><td><b>Production everywhere</b>; first normative</td></tr>
+<tr><td>R4B</td><td>2022</td><td>Small update, rarely deployed</td></tr>
+<tr><td>R5</td><td>2023</td><td>Current release, little production</td></tr>
+<tr><td>R6</td><td>—</td><td>Balloting in 2026, not final</td></tr>
+</table>
+</section>
+
+<section>
+<h2>Resource anatomy</h2>
+<ul>
+  <li><b><code>id</code></b> = server's local key (in the URL). <b><code>identifier</code></b> = business ID with a <code>system</code>. <b>Match across systems on identifier, never id.</b></li>
+  <li><code>meta</code> (versionId, lastUpdated, profile), <code>text</code> (narrative), <code>extension</code>, <code>contained</code>.</li>
+  <li><b>Cardinality</b> <code>0..1</code>, <code>0..*</code>, <code>1..1</code>: code for missing/empty.</li>
+  <li><b>Modifier elements</b> change meaning, can't be ignored: <code>Observation.status = entered-in-error</code>, <code>AllergyIntolerance.verificationStatus = refuted</code>.</li>
+  <li><b><code>value[x]</code></b> = choice type; JSON name carries the type: <code>valueQuantity</code>, <code>valueString</code>.</li>
+</ul>
+</section>
+
+<section>
+<h2>Data types</h2>
+<ul>
+  <li><b>Coding</b> = one <code>system</code> + <code>code</code> (+ display). <b>CodeableConcept</b> = many codings for one idea + <code>text</code>.</li>
+  <li><b>Match on system + code</b>, never display.</li>
+  <li><b>Reference:</b> relative <code>Patient/123</code>, absolute URL, contained <code>#id</code>, or identifier-only.</li>
+  <li>Quantity (value, unit, UCUM system/code), Period, HumanName, Address, ContactPoint, Identifier.</li>
+  <li>Dates may be partial: <code>2026</code>, <code>2026-03</code>.</li>
+</ul>
+</section>
+
+<section>
+<h2>REST interactions</h2>
+<table>
+<tr><th>Interaction</th><th>HTTP</th></tr>
+<tr><td>read / vread</td><td><code>GET /Patient/123[/_history/2]</code></td></tr>
+<tr><td>search</td><td><code>GET /Patient?name=smith</code></td></tr>
+<tr><td>create</td><td><code>POST /Patient</code> (server picks id)</td></tr>
+<tr><td>update</td><td><code>PUT /Patient/123</code> (replace)</td></tr>
+<tr><td>patch / delete</td><td><code>PATCH</code> / <code>DELETE /Patient/123</code></td></tr>
+<tr><td>history</td><td><code>GET /Patient/123/_history</code></td></tr>
+<tr><td>capabilities</td><td><code>GET /metadata</code> (read first)</td></tr>
+<tr><td>batch / transaction</td><td><code>POST /</code> a Bundle</td></tr>
+</table>
+<ul>
+  <li><b>Optimistic locking:</b> <code>ETag</code> → <code>If-Match</code>; conflict = <b>412</b>.</li>
+  <li><b>Conditional create:</b> <code>If-None-Exist: identifier=sys|val</code> prevents retry duplicates.</li>
+  <li><b>Batch</b> = entries independent. <b>Transaction</b> = all-or-nothing; entries cross-reference via <code>urn:uuid:</code>.</li>
+  <li><b>Operations:</b> <code>$everything</code>, <code>$export</code>, <code>$validate</code>, <code>$expand</code>, <code>$translate</code>, <code>$match</code>.</li>
+</ul>
+</section>
+
+<section>
+<h2>Search</h2>
+<ul>
+  <li>Param types: string, token, reference, date, number, quantity, uri, composite, special.</li>
+  <li><b>Token</b> = <code>system|code</code>: <code>code=http://loinc.org|4548-4</code></li>
+  <li><b>Date prefixes:</b> <code>eq ne gt lt ge le sa eb ap</code>: <code>date=ge2026-01-01</code></li>
+  <li><b>Modifiers:</b> <code>:exact :contains :missing :not :text :of-type</code></li>
+  <li><b>Chaining filters</b>: <code>Observation?subject:Patient.name=smith</code></li>
+  <li><b><code>_include</code> adds</b> referenced resources; <b><code>_revinclude</code> adds</b> resources pointing back.</li>
+  <li>Result params: <code>_count _sort _elements _summary _total</code></li>
+  <li><b>Paging:</b> always follow <code>link[rel=next]</code>. 50 results with total 2,000 = paging.</li>
+</ul>
+<pre>GET /Observation?patient=123
+  &amp;category=laboratory
+  &amp;date=ge2026-01-01
+  &amp;_sort=-date&amp;_count=100</pre>
+</section>
+
+<section>
+<h2>Profiles and extensions</h2>
+<ul>
+  <li><b>Profile</b> (StructureDefinition) restricts: cardinality, codes, fixed values, slices, invariants. <b>Never loosens</b>, so profiled data conforms to base.</li>
+  <li><b>Differential</b> = changes only. <b>Snapshot</b> = full computed result.</li>
+  <li><b>Must Support</b>: meaning set per IG. US Core: send if you have it, be able to process it.</li>
+  <li><b>Slicing</b>: per-item rules in a list via a discriminator (BP systolic vs diastolic).</li>
+  <li><b>Extension</b> = safe to ignore. <b>modifierExtension</b> = changes meaning, not safe to ignore.</li>
+  <li><b>Profile vs extension:</b> a profile constrains; an extension adds data the base lacks.</li>
+</ul>
+</section>
+
+<section>
+<h2>Terminology</h2>
+<table>
+<tr><th>Concept</th><th>Code system</th></tr>
+<tr><td>Lab test / observation</td><td>LOINC</td></tr>
+<tr><td>Clinical findings, problems</td><td>SNOMED CT</td></tr>
+<tr><td>Billing diagnosis</td><td>ICD-10-CM</td></tr>
+<tr><td>Medication</td><td>RxNorm</td></tr>
+<tr><td>Vaccine</td><td>CVX</td></tr>
+<tr><td>Units</td><td>UCUM</td></tr>
+</table>
+<ul>
+  <li><b>Binding strength:</b> required › extensible (use if one fits) › preferred › example.</li>
+  <li>CodeSystem defines codes; ValueSet selects them; ConceptMap maps between systems.</li>
+  <li><code>$expand</code> lists a value set's codes; <code>$translate</code> maps via ConceptMap.</li>
+</ul>
+</section>
+
+<section>
+<h2>Lab order → result chain</h2>
+<ul>
+  <li>References point <b>toward Patient and back to the order</b>; Patient and ServiceRequest hold none forward.</li>
+  <li><b>ServiceRequest</b> (order): <code>subject</code>, <code>requester</code>, <code>specimen</code>, <code>code</code> (LOINC), <code>requisition</code></li>
+  <li><b>Specimen</b>: <code>subject</code>, <code>request</code> → ServiceRequest</li>
+  <li><b>Observation</b> (value): <code>subject</code>, <code>basedOn</code> → SR, <code>specimen</code>, <code>hasMember</code> (panel)</li>
+  <li><b>DiagnosticReport</b>: <code>subject</code>, <code>basedOn</code> → SR, <code>result</code> → Observation[], <code>presentedForm</code></li>
+  <li><b>Task</b>: <code>focus</code> → SR, <code>output</code> → report (order routing).</li>
+</ul>
+<pre>GET /DiagnosticReport
+  ?based-on=ServiceRequest/abc
+  &amp;_include=DiagnosticReport:result</pre>
+</section>
+</div>
+
+<div class="page">
+<header><h1>FHIR Interview Cheat Sheet: Security, Workflows, Design</h1><span>page 2 of 2</span></header>
+
+<section>
+<h2>SMART on FHIR</h2>
+<p><b>Adds to OAuth 2.0:</b> launch context (patient, encounter), FHIR scopes, discovery at <code>/.well-known/smart-configuration</code>, backend services.</p>
+<p><b>EHR launch:</b></p>
+<ol style="margin:0;padding-left:12pt">
+  <li>EHR opens app with <code>iss</code> + <code>launch</code></li>
+  <li>App reads smart-configuration from <code>iss</code></li>
+  <li>Redirect to authorize: scopes, <code>state</code>, <code>aud</code>=iss, PKCE challenge</li>
+  <li>User approves → redirect back with <code>code</code></li>
+  <li>Exchange code + verifier → token + <code>patient</code> + granted <code>scope</code></li>
+  <li>Call FHIR with <code>Authorization: Bearer</code></li>
+</ol>
+<ul>
+  <li><b>Standalone:</b> starts outside EHR; <code>launch/patient</code> to pick a patient.</li>
+  <li><b>Public client</b> (browser/phone) can't keep a secret → PKCE. <b>PKCE</b> stops a stolen code being used.</li>
+  <li><b>Scopes v2:</b> <code>patient/Observation.rs</code>; letters c r u d s. v1: <code>.read</code>/<code>.write</code>.</li>
+  <li><code>patient/</code> = patient in context · <code>user/</code> = what the user can see · <code>system/</code> = no user.</li>
+  <li><code>openid fhirUser</code> = who's logged in; <code>offline_access</code> = refresh token.</li>
+  <li><b>Backend services:</b> register public key (JWKS) → sign JWT → <code>client_credentials</code> with <code>client_assertion</code>.</li>
+  <li><b>Always check granted scope</b>; it may be less than requested.</li>
+  <li><b>403 on a resource:</b> granted scope, requested scope, user access, CapabilityStatement. Don't just widen scopes.</li>
+</ul>
+</section>
+
+<section>
+<h2>Bulk Data ($export)</h2>
+<ol style="margin:0;padding-left:12pt">
+  <li><code>GET /Group/x/$export</code> + <code>Prefer: respond-async</code></li>
+  <li><b>202</b> + <code>Content-Location</code> status URL</li>
+  <li>Poll: 202 (honor <code>Retry-After</code>) until <b>200</b> + manifest</li>
+  <li>Download <b>NDJSON</b> files (one resource per line)</li>
+  <li>Optional <code>DELETE</code> status URL</li>
+</ol>
+<ul>
+  <li>Levels: <code>/$export</code> (system), <code>/Patient/$export</code>, <code>/Group/id/$export</code>.</li>
+  <li>Params: <code>_type</code>, <code>_typeFilter</code>, <code>_since</code>.</li>
+  <li><b>Incremental:</b> previous manifest's <code>transactionTime</code> as <code>_since</code>. Deletes may be missed → periodic full export.</li>
+  <li>Async because exports take minutes to hours.</li>
+</ul>
+</section>
+
+<section>
+<h2>CDS Hooks</h2>
+<ul>
+  <li>EHR calls the service at workflow points: <b><code>patient-view</code></b>, <b><code>order-select</code></b> (choosing; sends <code>selections</code> + <code>draftOrders</code>), <b><code>order-sign</code></b> (final step).</li>
+  <li><b>Discovery:</b> <code>GET {base}/cds-services</code> lists services, hooks, prefetch.</li>
+  <li><b>Request:</b> <code>hook</code>, <code>hookInstance</code>, <code>context</code>, <code>prefetch</code>, <code>fhirServer</code>, <code>fhirAuthorization</code>.</li>
+  <li><b>Prefetch</b>: data the EHR fetches and sends, so the service answers fast.</li>
+  <li><b>Missing prefetch:</b> fetch via <code>fhirServer</code> if authorized; else return no cards. Never error.</li>
+  <li><b>Card:</b> <code>summary</code> (≤140 chars), <code>indicator</code> (info/warning/critical), <code>source</code>, <code>detail</code>, <code>suggestions</code> (actions), <code>links</code> (<code>smart</code> launches an app).</li>
+  <li><b>Auth:</b> EHR sends a signed JWT. Check signature via <code>jku</code>/JWKS, <code>iss</code> + <code>jku</code> allowlisted, <code>aud</code> = endpoint URL, <code>exp</code>, <code>jti</code> replay. Generic error on failure.</li>
+  <li>Be fast: a slow service is skipped or blocks the clinician.</li>
+</ul>
+</section>
+
+<section>
+<h2>Subscriptions</h2>
+<ul>
+  <li><b>R4:</b> Subscription with free-form <code>criteria</code> (a search), <code>channel</code> rest-hook/websocket/email.</li>
+  <li>Status: requested → active → error/off.</li>
+  <li><b>No payload</b> = empty POST, client re-searches. <b>Payload</b> = changed resource sent.</li>
+  <li><b>R5:</b> server-defined <b>SubscriptionTopic</b>s. <b>Backport IG</b> brings topics to R4.</li>
+</ul>
+</section>
+
+<section>
+<h2>US regulations</h2>
+<ul>
+  <li><b>USCDI</b> = <i>what</i> data must be exchangeable. <b>US Core</b> = <i>how</i> in FHIR R4.</li>
+  <li><b>Baseline</b> (required): USCDI v3 + US Core 6.1.0 since 1 Jan 2026. <b>SVAP</b>: newer, voluntary (USCDI v6, US Core 9.0.0).</li>
+  <li><b>(g)(10)</b>: certified EHRs must offer FHIR R4 + US Core + SMART + bulk. Tested by <b>Inferno</b>.</li>
+  <li><b>CMS-0057-F</b> (payers, due 1 Jan 2027): Patient Access (+ prior auth), Provider Access, Payer-to-Payer, Prior Authorization APIs.</li>
+  <li><b>Da Vinci:</b> CRD (CDS Hooks at order time) → DTR (SMART app + Questionnaire) → PAS (submit).</li>
+  <li><b>TEFCA</b>: national exchange framework; <b>QHIN</b> = approved network.</li>
+</ul>
+</section>
+
+<section>
+<h2>Design answer framework</h2>
+<ol style="margin:0;padding-left:12pt">
+  <li>Clarify scope, users, volume, latency</li>
+  <li>Actors and data (resources, code systems)</li>
+  <li>Access pattern: SMART app, backend, bulk, hooks, subscriptions</li>
+  <li>Security: scopes, tenant, PHI, audit</li>
+  <li>Data quality: identifiers, local codes, entered-in-error, partial dates</li>
+  <li>Failure and scale: paging, rate limits, retries, idempotency</li>
+  <li>Trade-offs out loud</li>
+</ol>
+<ul>
+  <li><b>Idempotent</b> writes: conditional create/update on business identifier, because feeds resend.</li>
+  <li><b>Patient matching:</b> shared identifier + system; else demographics, <code>$match</code>.</li>
+</ul>
+</section>
+
+<section>
+<h2>Production (EHR-embedded apps)</h2>
+<ul>
+  <li><b>Per-tenant config:</b> FHIR base URL, client IDs per env, redirect URIs, keys, scopes, identifier systems, code maps, flags. Config change = code-change risk.</li>
+  <li><b>Tenant ID:</b> SMART from <code>iss</code>; CDS from JWT <code>iss</code>/<code>tenant</code> + <code>fhirServer</code>.</li>
+  <li><b>Reject unknown <code>iss</code></b>, or tokens and PHI go to an attacker's server.</li>
+  <li><b>Placer</b> (EHR) vs <b>filler</b> (lab) order numbers: keep both to match results.</li>
+  <li><b><code>$populate</code></b>: pre-filled QuestionnaireResponse from EHR data.</li>
+  <li><b>Sandbox works, site fails:</b> redirect URI, client ID, approved scopes, browser allowlist/cookies, network, EHR version.</li>
+  <li><b>Monitor</b> per tenant + hook: latency p50/p95/p99, errors, timeouts, card and acceptance rate, synthetic launches. <b>Per-tenant kill switch</b>.</li>
+</ul>
+</section>
+
+<section>
+<h2>Gotchas to name unprompted</h2>
+<ul>
+  <li>Servers differ: read the CapabilityStatement.</li>
+  <li>Follow paging; respect rate limits.</li>
+  <li>Filter <code>entered-in-error</code>; check modifiers.</li>
+  <li>Local codes beside standard ones; match system + code.</li>
+  <li><code>basedOn</code>/<code>specimen</code> often missing on real lab data.</li>
+  <li>HbA1c LOINC <code>4548-4</code> (verify on loinc.org).</li>
+</ul>
+</section>
+</div>
+
+</body>
+</html>
