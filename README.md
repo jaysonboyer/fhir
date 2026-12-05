@@ -9,7 +9,8 @@ pnpm + Turborepo monorepo; set up for [Werkmeister](../werkmeister) workspaces.
 | [apps/cerner-smart-app](apps/cerner-smart-app) | The Cerner tutorial's app: patient table plus latest height, BP, LDL, HDL; EHR and standalone patient launch | Cerner SMART tutorial |
 | [apps/cds-services](apps/cds-services) | CDS Hooks service that returns cards to an EHR | Cerner CDS Services tutorial |
 | [apps/cds-services-java](apps/cds-services-java) | The same CDS Hooks service in Java / Spring Boot (needs JDK 25) | Cerner CDS Services tutorial |
-| [apps/bulk-export](apps/bulk-export), [apps/subscriptions](apps/subscriptions), [apps/smart-auth](apps/smart-auth), [apps/v2-to-fhir](apps/v2-to-fhir), [apps/validation](apps/validation), [apps/sql-on-fhir](apps/sql-on-fhir) | Small demos of common FHIR patterns; see [Crash course demos](#crash-course-demos) | Crash course |
+| [apps/bulk-export](apps/bulk-export), [apps/subscriptions](apps/subscriptions), [apps/v2-to-fhir](apps/v2-to-fhir), [apps/validation](apps/validation), [apps/sql-on-fhir](apps/sql-on-fhir) | Small demos of common FHIR patterns; see [Crash course demos](#crash-course-demos) | Crash course |
+| [apps/smart-auth](apps/smart-auth) | SMART App Launch authorization server for the system, and the gateway in front of fhir-server: scopes and the launch patient's compartment on real data | System design practice |
 | [apps/fhir-server](apps/fhir-server) | FHIR R4 server over kafka-pipeline's Postgres data: read, search with paging, conditional create and update; writes go through Kafka | System design practice |
 | [apps/kafka-pipeline](apps/kafka-pipeline) | Synthea patients replayed through Kafka: ADT alerts, care gaps, Postgres sink, DLQ; Spark (Scala) data lake, windowed streaming and a batch risk score; with drills | System design practice |
 | [apps/care-dashboard](apps/care-dashboard) | Next.js 16 / React 19 care-team app over kafka-pipeline's data: population dashboard, patient records, alerts inbox, live Kafka feed, plus Claude agents (patient chat, Kafka-triggered task drafting with human approval) | System design practice |
@@ -219,7 +220,6 @@ server only need `demo`.
 |---|---|---|
 | `v2-to-fhir` (no server) | 1, 8 | HL7 v2 ORU message to a FHIR transaction Bundle, local codes to LOINC |
 | `validation` (no server) | 4 | Official HL7 validator on a good and a bad US Core Patient (needs Java; downloads ~200 MB) |
-| `smart-auth` | 5 | EHR launch offline: PKCE, `state`, token response, `id_token` check, denied scope, refresh |
 | `bulk-export` | 5, 6 | SMART Backend Services token, then Group `$export`: poll, manifest, NDJSON, cleanup |
 | `subscriptions` | 6 | R4 criteria `rest-hook` (`demo`) and R5 Backport topic-based (`demo:topic`) notifications |
 | `sql-on-fhir` (no server) | 6 | ViewDefinitions flattening bulk NDJSON into tables |

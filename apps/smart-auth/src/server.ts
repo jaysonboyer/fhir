@@ -1,9 +1,11 @@
 import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { patientId } from "kafka-pipeline/src/events.ts";
 
-// A fake EHR: SMART App Launch authorization server (https://hl7.org/fhir/smart-app-launch/) plus a tiny
-// FHIR server at /fhir. It shows the EHR launch: launch -> discovery -> authorize (PKCE) -> code -> token
-// -> FHIR calls limited by the granted scopes -> refresh.
+// The SMART App Launch authorization server (https://hl7.org/fhir/smart-app-launch/) for the system's FHIR
+// server, and the gateway in front of it: /fhir checks the access token's scopes and patient compartment, then
+// forwards to fhir-server, which only listens on localhost. It shows the EHR launch: launch -> discovery ->
+// authorize (PKCE) -> code -> token -> FHIR calls limited by the granted scopes -> refresh.
 
 // shortcut: one hard-coded public client; real servers register clients ahead of time.
 export const CLIENT = {
@@ -13,36 +15,6 @@ export const CLIENT = {
 };
 // The simulated user unchecks medications on the approval screen, so this scope is never granted.
 export const DENIED_BY_USER = ["patient/MedicationRequest.rs"];
-const LAUNCH_CONTEXT = { patient: "123", encounter: "enc-456" };
-
-const resources = [
-  { resourceType: "Patient", id: "123", name: [{ given: ["Jane"], family: "Smith" }], birthDate: "1980-02-15" },
-  { resourceType: "Patient", id: "999", name: [{ given: ["Other"], family: "Person" }] },
-  {
-    resourceType: "Observation",
-    id: "obs-1",
-    status: "final",
-    code: { coding: [{ system: "http://loinc.org", code: "4548-4", display: "Hemoglobin A1c" }] },
-    subject: { reference: "Patient/123" },
-    valueQuantity: { value: 6.1, unit: "%" },
-  },
-  {
-    resourceType: "Observation",
-    id: "obs-2",
-    status: "final",
-    code: { coding: [{ system: "http://loinc.org", code: "8867-4", display: "Heart rate" }] },
-    subject: { reference: "Patient/999" },
-    valueQuantity: { value: 64, unit: "/min" },
-  },
-  {
-    resourceType: "MedicationRequest",
-    id: "med-1",
-    status: "active",
-    intent: "order",
-    medicationCodeableConcept: { text: "Metformin 500 mg" },
-    subject: { reference: "Patient/123" },
-  },
-];
 
 // The server's signing key for id_tokens; its public half is published at /jwks.
 const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
@@ -54,19 +26,18 @@ function signJwt(claims: object) {
   return `${input}.${b64url(sign("sha256", Buffer.from(input), privateKey))}`;
 }
 
-type Grant = {
+type LaunchContext = { patient: string; encounter?: string };
+type Grant = LaunchContext & {
   scope: string;
-  patient: string;
-  encounter: string;
   challenge: string;
   redirect_uri: string;
   expires: number;
 };
 type Token = { scope: string[]; patient: string; expires: number };
-const launches = new Map<string, typeof LAUNCH_CONTEXT>();
+const launches = new Map<string, LaunchContext>();
 const codes = new Map<string, Grant>();
 const accessTokens = new Map<string, Token>();
-const refreshTokens = new Map<string, { scope: string; patient: string; encounter: string }>();
+const refreshTokens = new Map<string, LaunchContext & { scope: string }>();
 const random = () => randomBytes(16).toString("base64url");
 
 function send(res: ServerResponse, status: number, body?: unknown, headers: Record<string, string> = {}) {
@@ -96,15 +67,16 @@ function authorize(res: ServerResponse, q: URLSearchParams, fhirBase: string) {
     return back({ error: "invalid_request", error_description: "PKCE with S256 is required" });
   const requested = (q.get("scope") ?? "").split(" ").filter(Boolean);
   const context = launches.get(q.get("launch") ?? "");
-  if (requested.includes("launch") && !context)
-    return back({ error: "invalid_request", error_description: "unknown launch" });
+  // EHR launch only: the launch is what tells this server which patient the app is for.
+  if (!requested.includes("launch") || !context)
+    return back({ error: "invalid_request", error_description: "EHR launch only: a known launch is required" });
 
   // shortcut: no login or approval screen; the "user" approves everything except DENIED_BY_USER.
   const granted = requested.filter((s) => !DENIED_BY_USER.includes(s));
   const code = random();
   codes.set(code, {
     scope: granted.join(" "),
-    ...(context ?? LAUNCH_CONTEXT),
+    ...context,
     challenge: q.get("code_challenge") ?? "",
     redirect_uri: CLIENT.redirect_uri,
     expires: Date.now() + 60_000,
@@ -112,7 +84,7 @@ function authorize(res: ServerResponse, q: URLSearchParams, fhirBase: string) {
   back({ code });
 }
 
-function issueTokens(res: ServerResponse, base: string, ctx: { scope: string; patient: string; encounter: string }) {
+function issueTokens(res: ServerResponse, base: string, ctx: LaunchContext & { scope: string }) {
   const scopes = ctx.scope.split(" ");
   const access_token = random();
   accessTokens.set(access_token, { scope: scopes, patient: ctx.patient, expires: Date.now() + 3600_000 });
@@ -123,7 +95,7 @@ function issueTokens(res: ServerResponse, base: string, ctx: { scope: string; pa
     expires_in: 3600,
     scope: ctx.scope,
     patient: ctx.patient,
-    encounter: ctx.encounter,
+    ...(ctx.encounter ? { encounter: ctx.encounter } : {}),
     need_patient_banner: false,
   };
   if (scopes.includes("openid") && scopes.includes("fhirUser"))
@@ -168,40 +140,64 @@ async function token(req: IncomingMessage, res: ServerResponse, base: string) {
   oauthError(res, 400, "unsupported_grant_type", "use authorization_code or refresh_token");
 }
 
+const outcome = (res: ServerResponse, status: number, code: string, diagnostics: string) =>
+  send(res, status, { resourceType: "OperationOutcome", issue: [{ severity: "error", code, diagnostics }] });
+
+// fhir-server's own URLs (next links, fullUrls) point at the upstream; clients must only ever see this gateway.
+const rewrite = (body: string, upstream: string, base: string) => body.replaceAll(upstream, `${base}/fhir`);
+
 // Allow a read of `type` when a patient/ scope covers it, only inside the launch patient's compartment.
-function fhir(req: IncomingMessage, res: ServerResponse, url: URL) {
+async function gateway(req: IncomingMessage, res: ServerResponse, url: URL, base: string, upstream: string) {
+  const forward = async (path: string) => {
+    try {
+      const up = await fetch(`${upstream}${path}`, { headers: { Accept: "application/fhir+json" } });
+      return { status: up.status, etag: up.headers.get("etag"), body: rewrite(await up.text(), upstream, base) };
+    } catch {
+      return undefined;
+    }
+  };
+  const reply = (up: Awaited<ReturnType<typeof forward>>) => {
+    if (!up) return outcome(res, 502, "transient", "the FHIR server is not reachable");
+    res.writeHead(up.status, {
+      "Content-Type": "application/fhir+json",
+      "Cache-Control": "no-store",
+      ...(up.etag ? { ETag: up.etag } : {}),
+    });
+    res.end(up.body);
+  };
+
+  const [, , type, id] = url.pathname.split("/"); // /fhir/<type>/<id>
+  if (req.method === "GET" && type === "metadata") return reply(await forward("/metadata"));
+
   const auth = req.headers.authorization ?? "";
   const tok = accessTokens.get(auth.replace(/^Bearer /, ""));
   if (!tok || tok.expires < Date.now()) return send(res, 401, undefined, { "WWW-Authenticate": "Bearer" });
-  const [, , type, id] = url.pathname.split("/"); // /fhir/<type>/<id>
+  // shortcut: read-only; patient/*.c and *.u scopes are not granted yet, add them when an app needs to write
+  if (req.method !== "GET") return outcome(res, 405, "not-supported", "this gateway is read-only");
   const allowed = tok.scope.some((s) => s === `patient/${type}.rs` || s === `patient/${type}.read`);
-  if (!allowed)
-    return send(res, 403, {
-      resourceType: "OperationOutcome",
-      issue: [{ severity: "error", code: "forbidden", diagnostics: `no scope for ${type}` }],
-    });
-  const inCompartment = (r: (typeof resources)[number]) =>
-    r.resourceType === "Patient"
-      ? r.id === tok.patient
-      : "subject" in r && r.subject?.reference === `Patient/${tok.patient}`;
+  if (!allowed) return outcome(res, 403, "forbidden", `no scope for ${type}`);
 
   if (id) {
-    const found = resources.find((r) => r.resourceType === type && r.id === id);
-    if (!found || !inCompartment(found)) return send(res, 404, undefined); // outside the compartment looks like "not found"
-    return send(res, 200, found);
+    const up = await forward(`/${type}/${id}`);
+    // Outside the compartment looks like "not found", so the app cannot probe for other patients' ids.
+    if (up?.status === 200 && patientId(JSON.parse(up.body)) !== tok.patient)
+      return outcome(res, 404, "not-found", `${type}/${id} not found`);
+    return reply(up);
   }
-  const patient = url.searchParams.get("patient");
-  if (patient && patient !== tok.patient) return send(res, 403, undefined);
-  const matches = resources.filter((r) => r.resourceType === type && inCompartment(r));
-  send(res, 200, {
-    resourceType: "Bundle",
-    type: "searchset",
-    total: matches.length,
-    entry: matches.map((resource) => ({ resource })),
-  });
+  // The gateway sets patient= itself: a search can never reach past the launch patient, whatever the app sent.
+  const params = new URLSearchParams(url.search);
+  const asked = params.get("patient");
+  if (asked && asked !== tok.patient)
+    return outcome(res, 403, "forbidden", "patient/ scopes cover the launch patient only");
+  params.set("patient", tok.patient);
+  reply(await forward(`/${type}?${params}`));
 }
 
-export async function handler(req: IncomingMessage, res: ServerResponse) {
+export function createAuthHandler(opts: { upstream: string }) {
+  return (req: IncomingMessage, res: ServerResponse) => handle(req, res, opts.upstream);
+}
+
+async function handle(req: IncomingMessage, res: ServerResponse, upstream: string) {
   const url = new URL(req.url ?? "/", "http://localhost");
   const base = `http://${req.headers.host}`;
   const path = url.pathname;
@@ -209,8 +205,11 @@ export async function handler(req: IncomingMessage, res: ServerResponse) {
 
   // The EHR side: a clinician clicks the app, so the EHR opens its launch URL with iss and launch.
   if (req.method === "GET" && path === "/ehr/launch") {
+    const patient = url.searchParams.get("patient");
+    if (!patient) return oauthError(res, 400, "invalid_request", "launch needs ?patient=<id>: the EHR's open patient");
     const launch = random();
-    launches.set(launch, LAUNCH_CONTEXT);
+    const encounter = url.searchParams.get("encounter") ?? undefined;
+    launches.set(launch, { patient, ...(encounter ? { encounter } : {}) });
     return redirect(res, `${CLIENT.launch_url}?${new URLSearchParams({ iss: `${base}/fhir`, launch })}`);
   }
   if (req.method === "GET" && path === "/fhir/.well-known/smart-configuration")
@@ -235,13 +234,14 @@ export async function handler(req: IncomingMessage, res: ServerResponse) {
   if (req.method === "GET" && path === "/jwks") return send(res, 200, { keys: [jwk] });
   if (req.method === "GET" && path === "/authorize") return authorize(res, url.searchParams, `${base}/fhir`);
   if (req.method === "POST" && path === "/token") return token(req, res, base);
-  if (req.method === "GET" && path.startsWith("/fhir/")) return fhir(req, res, url);
+  if (path.startsWith("/fhir/")) return gateway(req, res, url, base, upstream);
   send(res, 404, { error: "not found" });
 }
 
 if (import.meta.main) {
   const port = Number(process.env.PORT ?? 3005);
-  createServer(handler).listen(port, () =>
+  const upstream = process.env.FHIR_UPSTREAM ?? "http://127.0.0.1:3007/fhir";
+  createServer(createAuthHandler({ upstream })).listen(port, () =>
     console.log(`SMART auth server on http://localhost:${port} — run \`pnpm demo\` to walk an EHR launch`),
   );
 }

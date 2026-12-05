@@ -9,5 +9,11 @@
     "test": "node --test",
     "typecheck": "tsc --noEmit",
     "lint": "biome ci ."
+  },
+  "dependencies": {
+    "kafka-pipeline": "workspace:*"
+  },
+  "devDependencies": {
+    "fhir-server": "workspace:*"
   }
 }

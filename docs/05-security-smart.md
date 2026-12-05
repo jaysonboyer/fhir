@@ -269,14 +269,28 @@ environment this course was written in.
 4. If you can run this repo, follow the steps in the repo [README](../README.md) section
    "SMART app launch" and do its exercises, which include removing a scope and seeing
    what fails.
-5. Watch the whole EHR launch offline: start
-   [apps/smart-auth](../apps/smart-auth/src/server.ts) with `pnpm --filter smart-auth dev`,
-   then run `pnpm --filter smart-auth demo`. The client prints each step of the diagram
-   above: the launch redirect, discovery, PKCE, the `state` check, the token response,
-   checking the `id_token` signature against the server's keys, and FHIR calls. The fake
-   user denies `patient/MedicationRequest.rs`, so you see the granted scope come back
-   smaller than requested and the server return `403`. It also shows a reused code
-   rejected and a refresh token exchanged for a new access token.
+5. Watch the whole EHR launch against this repo's app. The specification is
+   [SMART App Launch](https://hl7.org/fhir/smart-app-launch/), and the
+   [SMART JS tutorial](https://docs.smarthealthit.org/tutorials/javascript/) builds a client
+   for it. Here, [apps/smart-auth](../apps/smart-auth/src/server.ts) is the system's
+   authorization server and the gateway in front of
+   [apps/fhir-server](../apps/fhir-server/src/server.ts), which serves the synthetic patients.
+   Start the system (see the [run-the-system skill](../.claude/skills/run-the-system/SKILL.md)),
+   replay the patients, then run `pnpm --filter smart-auth demo`. The client prints each
+   step of the diagram above: the launch redirect for a real patient, discovery, PKCE, the
+   `state` check, the token response, checking the `id_token` signature against the
+   server's keys, and FHIR calls for that patient. The simulated user denies
+   `patient/MedicationRequest.rs`, so you see the granted scope come back smaller than
+   requested and the server return `403`. Reading another patient's record returns `404`.
+   It also shows a reused code rejected and a refresh token exchanged for a new access
+   token.
+
+   **Why the gateway adds `patient=` itself.** A `patient/` scope means "this patient's
+   records only". If the gateway passed the app's search through as sent, a search with no
+   `patient=` would return every patient's observations. So the gateway ignores what the app
+   asked for and sets `patient=` to the patient in the token, and refuses a search that names
+   anyone else. A single read is checked the same way: a record from outside the patient's
+   compartment answers `404`, not `403`, so an app cannot probe which ids exist.
 
 ## Check yourself
 

@@ -1,8 +1,10 @@
 import { createHash, createPublicKey, type JsonWebKey, randomBytes, verify } from "node:crypto";
 
-// Plays the SMART app in an EHR launch against the fake EHR in server.ts (start it first with `pnpm dev`).
+// Plays the SMART app in an EHR launch against server.ts and the system's FHIR server behind it (start both, or
+// the whole system with `pnpm demo` at the repo root, and replay the patients first).
 // There is no browser here, so the client reads each redirect's Location header itself.
 const ehr = process.env.EHR_BASE ?? "http://localhost:3005";
+const upstream = process.env.FHIR_UPSTREAM ?? "http://127.0.0.1:3007/fhir";
 const CLIENT_ID = "demo-app";
 const REDIRECT_URI = "http://localhost/callback";
 const short = (value: string) => `${value.slice(0, 12)}...`;
@@ -16,7 +18,14 @@ async function redirectTarget(url: string) {
 }
 
 console.log("1. The clinician opens the app in the EHR, which redirects to the app's launch URL:");
-const launchUrl = await redirectTarget(`${ehr}/ehr/launch`);
+// The EHR knows which patient is open. Here: PATIENT_ID, or the first two patients the FHIR server has (the
+// second one plays "someone else's record" in step 7). This lookup is the EHR's, not the app's: it has no token.
+const somePatients = await (await fetch(`${upstream}/Patient?_count=2`)).json();
+const [first, second] = (somePatients.entry ?? []).map((e: { resource: { id: string } }) => e.resource.id);
+const openPatient = process.env.PATIENT_ID ?? first;
+if (!openPatient) throw new Error(`no patients at ${upstream}: replay them first (pnpm produce in kafka-pipeline)`);
+const otherPatientId = [first, second].find((id) => id && id !== openPatient);
+const launchUrl = await redirectTarget(`${ehr}/ehr/launch?${new URLSearchParams({ patient: openPatient })}`);
 const iss = launchUrl.searchParams.get("iss") ?? "";
 const launch = launchUrl.searchParams.get("launch") ?? "";
 console.log(`   ${launchUrl.origin}${launchUrl.pathname}\n   iss=${iss}\n   launch=${short(launch)}`);
@@ -95,19 +104,22 @@ const fhir = (path: string, token = tokens.access_token) =>
 console.log(`7. FHIR calls with Authorization: Bearer <access_token>, for launch patient ${tokens.patient}:`);
 const patient = await (await fhir(`Patient/${tokens.patient}`)).json();
 console.log(`   GET Patient/${tokens.patient} -> ${patient.name[0].given.join(" ")} ${patient.name[0].family}`);
-const observations = await (await fhir(`Observation?patient=${tokens.patient}`)).json();
-for (const { resource } of observations.entry)
-  console.log(
-    `   GET Observation -> ${resource.code.coding[0].display} ${resource.valueQuantity.value} ${resource.valueQuantity.unit}`,
-  );
+const observations = await (await fhir("Observation?_count=5")).json();
+console.log(`   GET Observation -> ${observations.total} for this patient; the first ${observations.entry.length}:`);
+for (const { resource } of observations.entry) {
+  const q = resource.valueQuantity;
+  console.log(`     ${resource.code.text ?? resource.code.coding?.[0]?.display}${q ? `: ${q.value} ${q.unit}` : ""}`);
+}
 if (!granted.includes("patient/MedicationRequest.rs"))
   console.log("   MedicationRequest scope not granted, so the app hides its medications section.");
 const meds = await fhir(`MedicationRequest?patient=${tokens.patient}`);
 console.log(`   (The server enforces it too: GET MedicationRequest -> ${meds.status})`);
-const otherPatient = await fhir("Patient/999");
-console.log(
-  `   GET Patient/999, a different patient -> ${otherPatient.status}: patient/ scopes cover only the launch patient`,
-);
+if (otherPatientId) {
+  const otherPatient = await fhir(`Patient/${otherPatientId}`);
+  console.log(
+    `   GET Patient/${short(otherPatientId)}, a different patient -> ${otherPatient.status}: patient/ scopes cover only the launch patient`,
+  );
+}
 
 const replay = await tokenRequest(codeExchange);
 console.log(`8. Reuse the same code -> ${replay.status} ${(await replay.json()).error}: codes work only once`);

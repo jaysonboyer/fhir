@@ -3,13 +3,52 @@ import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { test } from "node:test";
-import { CLIENT, handler } from "./server.ts";
+import { createHandler as createFhirHandler } from "fhir-server/src/server.ts";
+import { memoryStore, type Resource } from "fhir-server/src/store.ts";
+import { CLIENT, createAuthHandler } from "./server.ts";
 
-async function start(t: { after: (fn: () => void) => void }) {
+type T = { after: (fn: () => void) => void };
+async function listen(t: T, handler: Parameters<typeof createServer>[1]) {
   const server = createServer(handler).listen(0);
   t.after(() => server.close());
   await new Promise((r) => server.once("listening", r));
   return `http://localhost:${(server.address() as AddressInfo).port}`;
+}
+
+// The data the gateway guards: patient 123 (the launch patient) and patient 999, served by a real fhir-server
+// handler over a memory store.
+const SEED: Resource[] = [
+  { resourceType: "Patient", id: "123", name: [{ given: ["Jane"], family: "Smith" }], birthDate: "1980-02-15" },
+  { resourceType: "Patient", id: "999", name: [{ given: ["Other"], family: "Person" }] },
+  {
+    resourceType: "Observation",
+    id: "obs-1",
+    status: "final",
+    code: { coding: [{ system: "http://loinc.org", code: "4548-4", display: "Hemoglobin A1c" }] },
+    subject: { reference: "Patient/123" },
+    valueQuantity: { value: 6.1, unit: "%" },
+  },
+  {
+    resourceType: "Observation",
+    id: "obs-2",
+    status: "final",
+    code: { coding: [{ system: "http://loinc.org", code: "8867-4", display: "Heart rate" }] },
+    subject: { reference: "Patient/999" },
+    valueQuantity: { value: 64, unit: "/min" },
+  },
+  {
+    resourceType: "MedicationRequest",
+    id: "med-1",
+    status: "active",
+    intent: "order",
+    medicationCodeableConcept: { text: "Metformin 500 mg" },
+    subject: { reference: "Patient/123" },
+  },
+];
+
+async function start(t: T, seed: Resource[] = SEED, upstream?: string) {
+  const fhir = upstream ?? `${await listen(t, createFhirHandler(memoryStore(seed)))}/fhir`;
+  return listen(t, createAuthHandler({ upstream: fhir }));
 }
 
 const location = async (url: string) =>
@@ -20,7 +59,7 @@ const scope =
   "launch openid fhirUser offline_access patient/Patient.rs patient/Observation.rs patient/MedicationRequest.rs";
 
 async function authorize(base: string, overrides: Record<string, string> = {}) {
-  const launch = (await location(`${base}/ehr/launch`)).searchParams.get("launch") ?? "";
+  const launch = (await location(`${base}/ehr/launch?patient=123&encounter=enc-456`)).searchParams.get("launch") ?? "";
   const params = {
     response_type: "code",
     client_id: CLIENT.client_id,
@@ -115,4 +154,62 @@ test("FHIR access follows granted scopes and the patient compartment", async (t)
   assert.equal((await get("MedicationRequest?patient=123")).status, 403);
   assert.equal((await get("Patient/999")).status, 404);
   assert.equal((await get("Patient/123", "Bearer made-up")).status, 401);
+});
+
+async function launchToken(base: string) {
+  return (await (await getTokens(base)).res.json()).access_token as string;
+}
+const bearer = (token: string) => ({ headers: { Authorization: `Bearer ${token}` } });
+
+test("launch without a patient is 400", async (t) => {
+  const base = await start(t);
+  assert.equal((await fetch(`${base}/ehr/launch`, { redirect: "manual" })).status, 400);
+});
+
+test("search without patient= returns only the launch patient", async (t) => {
+  const base = await start(t);
+  const bundle = await (await fetch(`${base}/fhir/Observation`, bearer(await launchToken(base)))).json();
+  const subjects = bundle.entry.map(
+    (e: { resource: { subject: { reference: string } } }) => e.resource.subject.reference,
+  );
+  assert.deepEqual(subjects, ["Patient/123"]);
+});
+
+test("a search naming another patient is 403", async (t) => {
+  const base = await start(t);
+  assert.equal((await fetch(`${base}/fhir/Observation?patient=999`, bearer(await launchToken(base)))).status, 403);
+});
+
+test("next links point back at the gateway", async (t) => {
+  const many: Resource[] = Array.from({ length: 25 }, (_, i) => ({
+    resourceType: "Observation",
+    id: `m${i}`,
+    subject: { reference: "Patient/123" },
+  }));
+  const base = await start(t, [...SEED, ...many]);
+  const token = await launchToken(base);
+  const bundle = await (await fetch(`${base}/fhir/Observation?_count=10`, bearer(token))).json();
+  const next = bundle.link.find((l: { relation: string }) => l.relation === "next")?.url as string;
+  assert.ok(next.startsWith(`${base}/fhir/Observation?`), next);
+  assert.equal((await fetch(next, bearer(token))).status, 200);
+});
+
+test("writes are refused", async (t) => {
+  const base = await start(t);
+  const res = await fetch(`${base}/fhir/Observation`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${await launchToken(base)}`, "Content-Type": "application/fhir+json" },
+    body: JSON.stringify({ resourceType: "Observation", subject: { reference: "Patient/123" } }),
+  });
+  assert.equal(res.status, 405);
+});
+
+test("upstream down is 502", async (t) => {
+  const base = await start(t, SEED, "http://127.0.0.1:1/fhir");
+  assert.equal((await fetch(`${base}/fhir/Patient/123`, bearer(await launchToken(base)))).status, 502);
+});
+
+test("metadata is forwarded without a token", async (t) => {
+  const base = await start(t);
+  assert.equal((await (await fetch(`${base}/fhir/metadata`)).json()).resourceType, "CapabilityStatement");
 });
