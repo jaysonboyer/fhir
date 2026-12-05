@@ -174,6 +174,30 @@ These come up often in practice. Naming one or two in an answer shows experience
   (module 2).
 - **Versions.** A partner may run STU3 or DSTU2. Version translation is possible but lossy.
 
+## The system in this repo
+
+[kafka-pipeline](../apps/kafka-pipeline) and [care-dashboard](../apps/care-dashboard) are a
+worked answer to *"design a system that ingests clinical events from many practices and
+alerts care teams"*. Use them as a reference design, and name these choices in an answer:
+
+- **Topics keyed by patient.** [produce.ts](../apps/kafka-pipeline/src/produce.ts) publishes
+  each resource to `fhir.<type>` with the patient id as the key. One patient's events land
+  on one partition, in order, so a consumer such as
+  [care-gaps.ts](../apps/kafka-pipeline/src/care-gaps.ts) can keep state per patient.
+- **Consumer groups.** Alerts, care gaps and the Postgres sink each read every event,
+  independently and at their own pace. Adding a consumer does not slow the others.
+- **A dead-letter queue.** [kafka.ts](../apps/kafka-pipeline/src/kafka.ts) sends a message
+  it cannot parse to `fhir.dlq` instead of stalling the partition.
+- **Upsert into the store.** Kafka delivers at least once, so
+  [sink.ts](../apps/kafka-pipeline/src/sink.ts) writes on `(type, id)`: a duplicate rewrites
+  the same row.
+- **The EHR reads its own database; FHIR is the API outward.** The dashboard plays the EHR
+  and reads Postgres with SQL, as a real EHR reads its own database. Outside apps and
+  agents get a FHIR API with SMART authorization in front of it. That is the split real
+  EHRs have, and it is why "add a FHIR API" is a separate project from "build the EHR".
+
+Run it with [the run-the-system skill](../.claude/skills/run-the-system/SKILL.md).
+
 ## The ecosystem, by name
 
 You do not need to know these deeply, but recognizing them helps.

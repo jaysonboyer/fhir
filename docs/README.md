@@ -32,9 +32,27 @@ Every module has the same four parts, so you always know where you are.
 
 1. **Concepts.** The ideas, each with what it rests on.
 2. **Read a real example.** A short JSON or HTTP example with every line explained.
-3. **Try it.** A hands-on exercise, in a browser or in this repo.
+3. **Try it.** First the original web tutorial for the topic, then the place in this
+   repo's app where the concept runs for real, with the command or click that shows it.
+   Modules move to this shape one at a time as each piece joins the app.
 4. **Check yourself.** Questions to answer out loud before you move on. The answers are
    in [09-question-bank.md](09-question-bank.md).
+
+### The app the modules point at
+
+The code this course points at is one system that grows a piece at a time: synthetic
+patients replayed through Kafka ([kafka-pipeline](../apps/kafka-pipeline)) and read by a
+care-team app with Claude agents ([care-dashboard](../apps/care-dashboard)). Each FHIR
+topic joins it as a working part: a FHIR server, SMART authorization, an app launched from
+the dashboard, CDS Hooks, subscriptions, bulk export. The plan is in the
+[design doc](superpowers/specs/2026-12-05-integrated-app-design.md).
+
+- To start, check and stop it, use the repo's
+  [run-the-system skill](../.claude/skills/run-the-system/SKILL.md), or read it as
+  instructions.
+- [.claude/settings.json](../.claude/settings.json) installs two FHIR skill plugins for
+  Claude Code in this repo: Anthropic's healthcare plugin (FHIR development, prior-auth
+  review) and PhenoML's FHIR software skill (FHIR Shorthand, SUSHI, validation).
 
 Answering out loud matters because the interview is spoken. Recognizing a correct
 explanation is a different skill from producing one under time pressure.

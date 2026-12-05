@@ -58,6 +58,10 @@ flowchart LR
 | Claude agents: patient chat, task drafting with human approval | `apps/care-dashboard/src/lib/agent` | [The AI agents](apps/care-dashboard/README.md#the-ai-agents) |
 | One-terminal demo | `scripts/demo.sh` | below |
 
+To start, check and stop the system, see the [run-the-system skill](.claude/skills/run-the-system/SKILL.md). The
+[design doc](docs/superpowers/specs/2026-12-05-integrated-app-design.md) says how the other apps in this repo join
+it, one lesson at a time.
+
 ### What it needs
 
 - Docker (Kafka, Kafka UI, Postgres and Spark all run in containers)
