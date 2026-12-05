@@ -40,6 +40,7 @@ It starts Kafka, Kafka UI and Postgres, then opens tmux session `fhir-demo` with
 | demo | care-gaps | HbA1c over 7% (`care-gaps`) |
 | demo | care-agent | Claude drafts a care task per alert |
 | demo | dashboard | care-dashboard on http://localhost:3006 |
+| demo | fhir-server | FHIR R4 API over Postgres on http://127.0.0.1:3007/fhir; writes go to Kafka |
 | demo | producer | `pnpm produce` is typed but not run: press Enter to replay the patients |
 | spark | lake, ed-windows | streaming jobs (Spark UIs on :4040, :4041) |
 | spark | risk | batch job, typed: press Enter once the lake has its first batch (UI :4042) |
@@ -60,6 +61,8 @@ Each check is a command and the output that means that part works.
    returns one row per resource type, `Patient` matching the number of bundles in `.cache/fhir/`.
 4. **Dashboard.** http://localhost:3006 shows the population dashboard; `curl -s -o /dev/null -w '%{http_code}' localhost:3006`
    prints `200`.
+5. **FHIR server.** `curl -s '127.0.0.1:3007/fhir/Patient?_count=1' | jq .total` prints the number of
+   patients (more than 0 after a replay). A `500` means Postgres is not reachable; check the containers.
 
 If a check fails, look at that part's pane first: every process logs there.
 

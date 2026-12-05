@@ -1,0 +1,20 @@
+{
+  "name": "fhir-server",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node --disable-warning=TimeoutNegativeWarning --watch src/server.ts",
+    "start": "node --disable-warning=TimeoutNegativeWarning src/server.ts",
+    "test": "node --test src/server.test.ts",
+    "test:integration": "node --disable-warning=TimeoutNegativeWarning --test src/*.integration.test.ts",
+    "typecheck": "tsc --noEmit",
+    "lint": "biome ci ."
+  },
+  "dependencies": {
+    "kafka-pipeline": "workspace:*",
+    "pg": "^8.23.1"
+  },
+  "devDependencies": {
+    "@types/pg": "^8.23.1"
+  }
+}

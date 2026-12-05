@@ -6,6 +6,7 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 PIPE=$ROOT/apps/kafka-pipeline
 DASH=$ROOT/apps/care-dashboard
+FHIR=$ROOT/apps/fhir-server
 S=fhir-demo
 
 command -v tmux >/dev/null || { echo "tmux is not installed. Run: brew install tmux"; exit 1; }
@@ -42,6 +43,7 @@ pane demo "alerts: ED visits and admissions" "$PIPE" "pnpm alerts"
 pane demo "care-gaps: HbA1c over 7%" "$PIPE" "pnpm care-gaps"
 pane demo "care-agent: Claude drafts tasks" "$DASH" "pnpm care-agent"
 pane demo "dashboard: http://localhost:3006" "$DASH" "pnpm dev"
+pane demo "fhir-server: http://127.0.0.1:3007/fhir" "$FHIR" "pnpm dev"
 pane demo "producer: press Enter to replay" "$PIPE" ""
 tmux send-keys -t "$S:demo" "pnpm produce" # typed, not run: you start the replay when the audience is watching
 

@@ -83,6 +83,19 @@ importers:
         specifier: ^7.0.0
         version: 7.3.7(@types/node@26.6.6)(lightningcss@1.33.0)(terser@5.51.2)
 
+  apps/fhir-server:
+    dependencies:
+      kafka-pipeline:
+        specifier: workspace:*
+        version: link:../kafka-pipeline
+      pg:
+        specifier: ^8.23.1
+        version: 8.23.1
+    devDependencies:
+      '@types/pg':
+        specifier: ^8.23.1
+        version: 8.23.1
+
   apps/kafka-pipeline:
     dependencies:
       kafkajs:
@@ -95,8 +108,6 @@ importers:
       '@types/pg':
         specifier: ^8.23.1
         version: 8.23.1
-
-  apps/rest-semantics: {}
 
   apps/smart-app:
     dependencies:

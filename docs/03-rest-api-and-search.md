@@ -394,13 +394,43 @@ so it may not work on every server; the CapabilityStatement says whether it is s
 
 ### Run it in this repo
 
-The public server above is read-only practice. To see writes,
-[apps/rest-semantics](../apps/rest-semantics/src/server.ts) is a small local server:
-start it with `pnpm --filter rest-semantics dev` and run `pnpm --filter rest-semantics demo`.
-The client prints each step: create with `ETag`, conditional create that finds the
-existing record, update, a stale `If-Match` rejected with `412`, a transaction whose
-`urn:uuid` references become real ids, a failing transaction rolled back, a batch with
-one success and one failure, and paging by following `next` links.
+The rules above are in the specification's [RESTful API page](https://hl7.org/fhir/R4/http.html).
+The public server above is read-only practice. To see writes, this repo's app has its own
+FHIR server: [apps/fhir-server](../apps/fhir-server/src/server.ts) serves the synthetic
+patients that [kafka-pipeline](../apps/kafka-pipeline) streams into Postgres. Start the
+system (see the [run-the-system skill](../.claude/skills/run-the-system/SKILL.md)), replay
+the patients, then try each rule against `http://127.0.0.1:3007/fhir`:
+
+```bash
+F=http://127.0.0.1:3007/fhir
+curl -s $F/metadata                                   # CapabilityStatement: types, interactions, search params
+P=$(curl -s "$F/Patient?_count=1" | jq -r '.entry[0].resource.id')
+curl -si $F/Patient/$P | grep -i etag                 # ETag: W/"1"
+curl -s "$F/Observation?patient=$P&_count=5" | jq '.total, .link'   # paging: follow the next link as given
+curl -si -X PUT $F/Patient/$P -H 'If-Match: W/"9"' \
+  -H 'Content-Type: application/fhir+json' -d "$(curl -s $F/Patient/$P)"   # 412: stale version
+curl -si -X POST $F/Observation -H "If-None-Exist: patient=$P" \
+  -H 'Content-Type: application/fhir+json' -d '{"resourceType":"Observation"}'  # 412: more than one match
+```
+
+- **ETag and `If-Match`.** A `PUT` with a stale `If-Match` gets `412`. With the current one it
+  is accepted and the version goes up by one.
+- **Conditional create.** `If-None-Exist` returns the one existing match without creating
+  anything, and refuses with `412` when more than one matches.
+- **Paging.** The server writes the `next` link; the client follows it and never builds one.
+
+**Why a write answers `202 Accepted`.** This server never writes to Postgres. It publishes
+the resource to its Kafka topic (`fhir.Observation` and so on), and the pipeline's sink
+writes it, as it writes everything else. That way the alerts, care-gap and Spark consumers
+see API writes too. The cost is that a read right after a write may return the previous
+version for a moment, until the sink catches up. This is eventual consistency, and it is
+the usual trade-off when an event log is the system of record.
+
+**Transactions are not here, on purpose.** A FHIR transaction is all-or-nothing across
+several resources. Each resource type here is its own Kafka topic, and publishing to
+several topics is not atomic, so this server could not honour a transaction. To see
+transaction versus batch, and `urn:uuid` references becoming real ids, post a Bundle to
+the public HAPI server above and compare the two responses.
 
 ## Check yourself
 
