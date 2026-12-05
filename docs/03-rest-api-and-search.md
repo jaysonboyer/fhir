@@ -424,7 +424,10 @@ the resource to its Kafka topic (`fhir.Observation` and so on), and the pipeline
 writes it, as it writes everything else. That way the alerts, care-gap and Spark consumers
 see API writes too. The cost is that a read right after a write may return the previous
 version for a moment, until the sink catches up. This is eventual consistency, and it is
-the usual trade-off when an event log is the system of record.
+the usual trade-off when an event log is the system of record. One more consequence: if
+Kafka is slow, the server answers `503` after five seconds, but the send it started may
+still arrive. A client that retries a create should send `If-None-Exist`, so a write that
+did land is found instead of published twice.
 
 **Transactions are not here, on purpose.** A FHIR transaction is all-or-nothing across
 several resources. Each resource type here is its own Kafka topic, and publishing to

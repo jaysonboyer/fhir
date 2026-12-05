@@ -174,8 +174,13 @@ async function gateway(req: IncomingMessage, res: ServerResponse, url: URL, base
   if (!tok || tok.expires < Date.now()) return send(res, 401, undefined, { "WWW-Authenticate": "Bearer" });
   // shortcut: read-only; patient/*.c and *.u scopes are not granted yet, add them when an app needs to write
   if (req.method !== "GET") return outcome(res, 405, "not-supported", "this gateway is read-only");
-  const allowed = tok.scope.some((s) => s === `patient/${type}.rs` || s === `patient/${type}.read`);
-  if (!allowed) return outcome(res, 403, "forbidden", `no scope for ${type}`);
+  // SMART v2 (.r read, .s search, .rs both) and v1 (.read), for this type or the patient/* wildcard.
+  const need = id ? "r" : "s";
+  const allowed = tok.scope.some((s) => {
+    const m = /^patient\/([A-Za-z]+|\*)\.(read|[cruds]+)$/.exec(s);
+    return !!m && (m[1] === type || m[1] === "*") && (m[2] === "read" || m[2].includes(need));
+  });
+  if (!allowed) return outcome(res, 403, "forbidden", `no scope to ${id ? "read" : "search"} ${type}`);
 
   if (id) {
     const up = await forward(`/${type}/${id}`);

@@ -99,14 +99,24 @@ async function publish(store: Store, resource: Resource, status: number, headers
   try {
     await store.publish(resource);
   } catch (error) {
-    return outcome(503, "transient", `could not publish to Kafka: ${error instanceof Error ? error.message : error}`);
+    const reason = error instanceof Error ? error.message : error;
+    // A timed-out send is not cancelled: retrying a plain create could publish a second copy.
+    return outcome(
+      503,
+      "transient",
+      `could not publish to Kafka (${reason}); the write may still be delivered, so retry a create with If-None-Exist`,
+    );
   }
   return withEtag(status, resource, headers);
 }
 
 async function create(store: Store, type: string, body: Resource, ifNoneExist: string | undefined): Promise<Reply> {
-  if (ifNoneExist && TYPES.includes(type)) {
+  if (ifNoneExist !== undefined && TYPES.includes(type)) {
     const q = new URLSearchParams(ifNoneExist);
+    // Criteria this server cannot search on would match everything, so refuse them instead.
+    const names = [...q.keys()];
+    if (!names.length || names.some((name) => name !== "patient" && name !== "_id"))
+      return outcome(400, "not-supported", `If-None-Exist supports patient and _id only, got "${ifNoneExist}"`);
     const { total, resources } = await store.search(type, {
       patient: q.get("patient") ?? undefined,
       id: q.get("_id") ?? undefined,

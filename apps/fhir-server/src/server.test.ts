@@ -169,3 +169,21 @@ test("metadata lists the streamed types", async (t) => {
   assert.ok(types.includes("Patient") && types.includes("Observation"));
   assert.ok(!types.includes("Practitioner"));
 });
+
+test("If-None-Exist with an unsupported parameter is 400, not a match on everything", async (t) => {
+  const store = memoryStore([observation("only", "p1")]);
+  const base = await start(t, store);
+  for (const criteria of ["identifier=sys|123", "", "patient=p1&code=1234"]) {
+    const res = await post(`${base}/Observation`, newObservation("p1"), { "If-None-Exist": criteria });
+    assert.equal(res.status, 400, criteria);
+    assert.equal((await res.json()).resourceType, "OperationOutcome");
+  }
+  assert.equal(store.published.length, 0);
+});
+
+test("a timed-out write says it may still land", async (t) => {
+  const down: Store = { ...memoryStore(seed()), publish: () => Promise.reject(new Error("timeout")) };
+  const base = await start(t, down);
+  const body = await (await post(`${base}/Observation`, newObservation("p1"))).json();
+  assert.match(body.issue[0].diagnostics, /may still be delivered/);
+});

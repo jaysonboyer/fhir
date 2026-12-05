@@ -213,3 +213,35 @@ test("metadata is forwarded without a token", async (t) => {
   const base = await start(t);
   assert.equal((await (await fetch(`${base}/fhir/metadata`)).json()).resourceType, "CapabilityStatement");
 });
+
+test("a patient/*.rs grant reads every type for the launch patient", async (t) => {
+  const base = await start(t);
+  const callback = new URL((await authorize(base, { scope: "launch patient/*.rs" })).headers.get("location") ?? "");
+  const res = await token(base, {
+    grant_type: "authorization_code",
+    code: callback.searchParams.get("code") ?? "",
+    redirect_uri: CLIENT.redirect_uri,
+    code_verifier: verifier,
+  });
+  const { access_token } = await res.json();
+  assert.equal((await fetch(`${base}/fhir/Patient/123`, bearer(access_token))).status, 200);
+  assert.equal((await fetch(`${base}/fhir/MedicationRequest`, bearer(access_token))).status, 200);
+});
+
+test("v2 .r allows a read but not a search, .s the reverse", async (t) => {
+  const base = await start(t);
+  const callback = new URL(
+    (await authorize(base, { scope: "launch patient/Patient.r patient/Observation.s" })).headers.get("location") ?? "",
+  );
+  const res = await token(base, {
+    grant_type: "authorization_code",
+    code: callback.searchParams.get("code") ?? "",
+    redirect_uri: CLIENT.redirect_uri,
+    code_verifier: verifier,
+  });
+  const { access_token } = await res.json();
+  assert.equal((await fetch(`${base}/fhir/Patient/123`, bearer(access_token))).status, 200);
+  assert.equal((await fetch(`${base}/fhir/Patient`, bearer(access_token))).status, 403);
+  assert.equal((await fetch(`${base}/fhir/Observation`, bearer(access_token))).status, 200);
+  assert.equal((await fetch(`${base}/fhir/Observation/obs-1`, bearer(access_token))).status, 403);
+});
