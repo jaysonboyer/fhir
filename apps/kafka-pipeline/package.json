@@ -1,0 +1,27 @@
+{
+  "name": "kafka-pipeline",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "up": "docker compose up -d",
+    "down": "docker compose down -v",
+    "generate": "node src/generate.ts",
+    "produce": "node --disable-warning=TimeoutNegativeWarning src/produce.ts",
+    "alerts": "node --disable-warning=TimeoutNegativeWarning src/alerts.ts",
+    "care-gaps": "node --disable-warning=TimeoutNegativeWarning src/care-gaps.ts",
+    "sink": "node --disable-warning=TimeoutNegativeWarning src/sink.ts",
+    "spark:lake": "docker compose run --rm -T -p 4040:4040 spark sh spark/run.sh lake --packages org.apache.spark:spark-sql-kafka-0-10_2.13:4.0.1",
+    "spark:ed-windows": "docker compose run --rm -T -p 4041:4040 spark sh spark/run.sh ed-windows --packages org.apache.spark:spark-sql-kafka-0-10_2.13:4.0.1",
+    "spark:risk": "docker compose run --rm -T -p 4042:4040 spark sh spark/run.sh risk --packages org.postgresql:postgresql:42.7.4",
+    "test": "node --test",
+    "typecheck": "tsc --noEmit",
+    "lint": "biome ci ."
+  },
+  "dependencies": {
+    "kafkajs": "^2.2.4",
+    "pg": "^8.23.1"
+  },
+  "devDependencies": {
+    "@types/pg": "^8.23.1"
+  }
+}

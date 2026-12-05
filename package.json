@@ -10,7 +10,9 @@
     "typecheck": "turbo run typecheck",
     "lint": "biome ci .",
     "format": "biome format --write .",
-    "e2e": "playwright test"
+    "e2e": "playwright test",
+    "demo": "bash scripts/demo.sh",
+    "demo:stop": "tmux kill-session -t fhir-demo"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.4",
