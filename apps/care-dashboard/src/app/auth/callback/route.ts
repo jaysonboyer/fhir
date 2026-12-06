@@ -29,7 +29,7 @@ const failed = (reason: string) =>
 
 export async function GET(request: NextRequest) {
   const url = request.nextUrl;
-  const tx = unseal<Tx>(request.cookies.get(TX_COOKIE)?.value, SESSION_SECRET);
+  const tx = unseal<Tx>(request.cookies.get(TX_COOKIE)?.value, SESSION_SECRET, "tx");
   if (!tx) return failed("the sign-in expired or was started in another browser");
   if (url.searchParams.get("state") !== tx.state)
     return failed("state does not match the sign-in this browser started");
@@ -59,8 +59,8 @@ export async function GET(request: NextRequest) {
       audience: CLIENT_ID,
       nonce: tx.nonce,
     });
-    const response = NextResponse.redirect(new URL(safeReturnTo(tx.returnTo), url));
-    response.cookies.set(SESSION_COOKIE, seal(clinician, SESSION_SECRET, SESSION_TTL), {
+    const response = NextResponse.redirect(new URL(safeReturnTo(tx.returnTo, url.href), url));
+    response.cookies.set(SESSION_COOKIE, seal(clinician, SESSION_SECRET, SESSION_TTL, "session"), {
       httpOnly: true,
       sameSite: "lax",
       secure: process.env.NODE_ENV === "production",

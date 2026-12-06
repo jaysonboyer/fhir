@@ -54,19 +54,28 @@ export function verifyIdToken(
 
 const mac = (data: string, secret: string) => createHmac("sha256", secret).update(data).digest("base64url");
 
-export function seal(value: object, secret: string, ttlSeconds: number, now = Date.now()): string {
+// The purpose is part of the MAC, so a value sealed for one cookie (the short-lived sign-in "tx") can never be
+// passed off as another (the session).
+export type Purpose = "session" | "tx";
+
+export function seal(value: object, secret: string, ttlSeconds: number, purpose: Purpose, now = Date.now()): string {
   const payload = Buffer.from(JSON.stringify({ ...value, exp: Math.floor(now / 1000) + ttlSeconds })).toString(
     "base64url",
   );
-  return `${payload}.${mac(payload, secret)}`;
+  return `${payload}.${mac(`${purpose}.${payload}`, secret)}`;
 }
 
 // Anything wrong with the cookie means "signed out", never an error page.
-export function unseal<T>(sealed: string | undefined, secret: string, now = Date.now()): T | undefined {
+export function unseal<T>(
+  sealed: string | undefined,
+  secret: string,
+  purpose: Purpose,
+  now = Date.now(),
+): T | undefined {
   const [payload, tag] = sealed?.split(".") ?? [];
   if (!payload || !tag) return undefined;
   const a = Buffer.from(tag);
-  const b = Buffer.from(mac(payload, secret));
+  const b = Buffer.from(mac(`${purpose}.${payload}`, secret));
   if (a.length !== b.length || !timingSafeEqual(a, b)) return undefined;
   try {
     const value = json(payload);
@@ -76,7 +85,10 @@ export function unseal<T>(sealed: string | undefined, secret: string, now = Date
   }
 }
 
-// Only a path on this site: "//host" and "/\host" are read by browsers as another origin.
-export function safeReturnTo(raw: string | null): string {
-  return raw?.startsWith("/") && !raw.startsWith("//") && !raw.startsWith("/\\") ? raw : "/";
+// Only a path on this site. The check is on the URL as a browser resolves it, not on the string: "//host",
+// "/\host" and "/<tab>/host" all look like paths but resolve to another origin.
+export function safeReturnTo(raw: string | null, base: string): string {
+  if (!raw?.startsWith("/")) return "/";
+  const to = new URL(raw, base);
+  return to.origin === new URL(base).origin ? to.pathname + to.search + to.hash : "/";
 }

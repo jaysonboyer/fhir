@@ -38,7 +38,7 @@ export async function GET(request: Request) {
     code_challenge_method: "S256",
   });
   const response = NextResponse.redirect(`${authorizeAt}?${params}`);
-  response.cookies.set(TX_COOKIE, seal(tx, SESSION_SECRET, 600), {
+  response.cookies.set(TX_COOKIE, seal(tx, SESSION_SECRET, 600, "tx"), {
     httpOnly: true,
     sameSite: "lax",
     secure: process.env.NODE_ENV === "production",

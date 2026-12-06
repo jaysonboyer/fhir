@@ -44,21 +44,39 @@ test("verifyIdToken refuses", () => {
 });
 
 test("sealed values round-trip and resist tampering", () => {
-  const sealed = seal({ fhirUser: "x", name: "y" }, "secret", 60, now);
-  assert.deepEqual(unseal(sealed, "secret", now), { fhirUser: "x", name: "y", exp: Math.floor(now / 1000) + 60 });
+  const sealed = seal({ fhirUser: "x", name: "y" }, "secret", 60, "session", now);
+  assert.deepEqual(unseal(sealed, "secret", "session", now), {
+    fhirUser: "x",
+    name: "y",
+    exp: Math.floor(now / 1000) + 60,
+  });
   const [payload, mac] = sealed.split(".");
   const flipped = `${payload.slice(0, -1)}${payload.at(-1) === "A" ? "B" : "A"}.${mac}`;
-  assert.equal(unseal(flipped, "secret", now), undefined);
-  assert.equal(unseal(sealed, "another-secret", now), undefined);
-  assert.equal(unseal(sealed, "secret", now + 61_000), undefined);
-  assert.equal(unseal("garbage", "secret", now), undefined);
-  assert.equal(unseal(undefined, "secret", now), undefined);
+  assert.equal(unseal(flipped, "secret", "session", now), undefined);
+  assert.equal(unseal(sealed, "another-secret", "session", now), undefined);
+  assert.equal(unseal(sealed, "secret", "session", now + 61_000), undefined);
+  assert.equal(unseal("garbage", "secret", "session", now), undefined);
+  assert.equal(unseal(undefined, "secret", "session", now), undefined);
+});
+
+test("a sign-in cookie never counts as a session", () => {
+  const tx = seal({ state: "s", nonce: "n", verifier: "v", returnTo: "/" }, "secret", 600, "tx", now);
+  assert.equal(unseal(tx, "secret", "session", now), undefined);
 });
 
 test("returnTo stays on this site", () => {
-  assert.equal(safeReturnTo("/patients/1?x=1"), "/patients/1?x=1");
-  for (const bad of ["//evil.example", "https://evil.example", "/\\evil.example", null, ""])
-    assert.equal(safeReturnTo(bad), "/", String(bad));
+  const site = "http://localhost:3006/auth/callback?code=c";
+  assert.equal(safeReturnTo("/patients/1?x=1", site), "/patients/1?x=1");
+  const bad = [
+    "//evil.example",
+    "https://evil.example",
+    "/\\evil.example",
+    "/\t/evil.example",
+    "/\n/evil.example",
+    null,
+    "",
+  ];
+  for (const raw of bad) assert.equal(safeReturnTo(raw, site), "/", JSON.stringify(raw));
 });
 
 test("a real smart-auth sign-in verifies", async (t) => {
