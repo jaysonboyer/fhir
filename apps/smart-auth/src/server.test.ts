@@ -5,7 +5,7 @@ import type { AddressInfo } from "node:net";
 import { test } from "node:test";
 import { createHandler as createFhirHandler } from "fhir-server/src/server.ts";
 import { memoryStore, type Resource } from "fhir-server/src/store.ts";
-import { CLIENT, createAuthHandler } from "./server.ts";
+import { CLIENT, createAuthHandler, DASHBOARD_CLIENT, DEMO_USERS } from "./server.ts";
 
 type T = { after: (fn: () => void) => void };
 async function listen(t: T, handler: Parameters<typeof createServer>[1]) {
@@ -46,9 +46,11 @@ const SEED: Resource[] = [
   },
 ];
 
+const SECRET = "test-dashboard-secret";
+
 async function start(t: T, seed: Resource[] = SEED, upstream?: string) {
   const fhir = upstream ?? `${await listen(t, createFhirHandler(memoryStore(seed)))}/fhir`;
-  return listen(t, createAuthHandler({ upstream: fhir }));
+  return listen(t, createAuthHandler({ upstream: fhir, dashboardSecret: SECRET }));
 }
 
 const location = async (url: string) =>
@@ -244,4 +246,126 @@ test("v2 .r allows a read but not a search, .s the reverse", async (t) => {
   assert.equal((await fetch(`${base}/fhir/Patient`, bearer(access_token))).status, 403);
   assert.equal((await fetch(`${base}/fhir/Observation`, bearer(access_token))).status, 200);
   assert.equal((await fetch(`${base}/fhir/Observation/obs-1`, bearer(access_token))).status, 403);
+});
+
+// The dashboard's clinician sign-in: a confidential client, no EHR launch, a "pick a clinician" page.
+const basic = (secret = SECRET, id = DASHBOARD_CLIENT.client_id) =>
+  `Basic ${Buffer.from(`${id}:${secret}`).toString("base64")}`;
+
+function dashboardAuthorize(base: string, overrides: Record<string, string> = {}) {
+  const params = {
+    response_type: "code",
+    client_id: DASHBOARD_CLIENT.client_id,
+    redirect_uri: DASHBOARD_CLIENT.redirect_uri,
+    scope: "openid fhirUser",
+    state: "s2",
+    nonce: "n-1",
+    aud: `${base}/fhir`,
+    code_challenge: challenge,
+    code_challenge_method: "S256",
+    ...overrides,
+  };
+  return fetch(`${base}/authorize?${new URLSearchParams(params)}`, { redirect: "manual" });
+}
+
+const postLogin = (base: string, login: string, user: string) =>
+  fetch(`${base}/login`, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ login, user }),
+    redirect: "manual",
+  });
+
+const loginId = (html: string) => /name="login" value="([^"]+)"/.exec(html)?.[1] ?? "";
+
+async function signIn(base: string, overrides: Record<string, string> = {}, user = "pr-2") {
+  const page = await (await dashboardAuthorize(base, overrides)).text();
+  return new URL((await postLogin(base, loginId(page), user)).headers.get("location") ?? "");
+}
+
+const dashboardToken = (base: string, code: string, auth?: string, extra: Record<string, string> = {}) =>
+  fetch(`${base}/token`, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded", ...(auth ? { Authorization: auth } : {}) },
+    body: new URLSearchParams({
+      grant_type: "authorization_code",
+      code,
+      redirect_uri: DASHBOARD_CLIENT.redirect_uri,
+      code_verifier: verifier,
+      ...extra,
+    }),
+  });
+
+const claims = (jwt: string) => JSON.parse(Buffer.from(jwt.split(".")[1], "base64url").toString());
+
+test("dashboard sign-in returns an id_token naming the clinician", async (t) => {
+  const base = await start(t);
+  const callback = await signIn(base);
+  assert.equal(callback.origin + callback.pathname, DASHBOARD_CLIENT.redirect_uri);
+  assert.equal(callback.searchParams.get("state"), "s2");
+  const res = await dashboardToken(base, callback.searchParams.get("code") ?? "", basic());
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  const id = claims(body.id_token);
+  assert.equal(id.sub, "pr-2");
+  assert.equal(id.name, "Sam Chen, RN");
+  assert.equal(id.nonce, "n-1");
+  assert.equal(id.aud, "care-dashboard");
+  assert.equal(id.iss, `${base}/fhir`);
+  assert.equal(id.fhirUser, `${base}/fhir/Practitioner/pr-2`);
+  assert.equal(body.patient, undefined);
+  assert.equal(body.refresh_token, undefined);
+});
+
+test("the dashboard gets sign-in scopes only", async (t) => {
+  const base = await start(t);
+  const callback = await signIn(base, { scope: "openid fhirUser launch patient/*.rs offline_access" });
+  const body = await (await dashboardToken(base, callback.searchParams.get("code") ?? "", basic())).json();
+  assert.equal(body.scope, "openid fhirUser");
+  assert.equal(body.patient, undefined);
+  assert.equal(body.refresh_token, undefined);
+});
+
+test("the dashboard's code needs its secret", async (t) => {
+  const base = await start(t);
+  const code = async () => (await signIn(base)).searchParams.get("code") ?? "";
+  const none = await dashboardToken(base, await code());
+  assert.equal(none.status, 401);
+  assert.equal((await none.json()).error, "invalid_client");
+  assert.equal((await dashboardToken(base, await code(), basic("wrong"))).status, 401);
+  const asDemoApp = await dashboardToken(base, await code(), undefined, { client_id: CLIENT.client_id });
+  assert.equal(asDemoApp.status, 400);
+  assert.equal((await asDemoApp.json()).error, "invalid_grant");
+});
+
+test("a login page id works once", async (t) => {
+  const base = await start(t);
+  const login = loginId(await (await dashboardAuthorize(base)).text());
+  assert.equal((await postLogin(base, login, "pr-1")).status, 302);
+  assert.equal((await postLogin(base, login, "pr-1")).status, 400);
+  const fresh = loginId(await (await dashboardAuthorize(base)).text());
+  assert.equal((await postLogin(base, fresh, "nobody")).status, 400);
+});
+
+test("sign-in without openid is refused", async (t) => {
+  const base = await start(t);
+  const back = new URL((await dashboardAuthorize(base, { scope: "fhirUser" })).headers.get("location") ?? "");
+  assert.equal(back.searchParams.get("error"), "invalid_scope");
+  assert.equal(back.searchParams.get("state"), "s2");
+});
+
+test("the sign-in page lists the demo clinicians", async (t) => {
+  const base = await start(t);
+  const res = await dashboardAuthorize(base);
+  assert.equal(res.status, 200);
+  assert.ok(res.headers.get("content-type")?.startsWith("text/html"));
+  const html = await res.text();
+  for (const user of DEMO_USERS) assert.ok(html.includes(user.name), user.name);
+});
+
+test("the dashboard's token reads no FHIR", async (t) => {
+  const base = await start(t);
+  const callback = await signIn(base);
+  const { access_token } = await (await dashboardToken(base, callback.searchParams.get("code") ?? "", basic())).json();
+  assert.equal((await fetch(`${base}/fhir/Patient`, bearer(access_token))).status, 403);
 });

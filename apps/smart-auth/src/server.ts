@@ -1,4 +1,4 @@
-import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto";
+import { createHash, generateKeyPairSync, randomBytes, sign, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { patientId } from "kafka-pipeline/src/events.ts";
 
@@ -13,6 +13,21 @@ export const CLIENT = {
   redirect_uri: "http://localhost/callback",
   launch_url: "http://localhost/launch",
 };
+// The care dashboard signs its clinicians in here. It is a confidential client: it runs on a server, so it can
+// keep a secret, and proves who it is at the token endpoint with HTTP Basic (client_secret_basic).
+export const DASHBOARD_CLIENT = {
+  client_id: "care-dashboard",
+  redirect_uri: "http://localhost:3006/auth/callback",
+};
+// Sign-in only: who the user is, not access to any patient's data.
+const SIGN_IN_SCOPES = ["openid", "fhirUser"];
+// shortcut: demo users with no password; a real IdP authenticates them, add one when the app leaves localhost
+// shortcut: Practitioner/<id> is not in fhir_resource (Synthea's bundles here carry none); serve it when an app reads fhirUser
+export const DEMO_USERS = [
+  { id: "pr-1", name: "Dr. Alex Rivera" },
+  { id: "pr-2", name: "Sam Chen, RN" },
+];
+type User = (typeof DEMO_USERS)[number];
 // The simulated user unchecks medications on the approval screen, so this scope is never granted.
 export const DENIED_BY_USER = ["patient/MedicationRequest.rs"];
 
@@ -27,17 +42,16 @@ function signJwt(claims: object) {
 }
 
 type LaunchContext = { patient: string; encounter?: string };
-type Grant = LaunchContext & {
-  scope: string;
-  challenge: string;
-  redirect_uri: string;
-  expires: number;
-};
-type Token = { scope: string[]; patient: string; expires: number };
+// What a code or refresh token stands for: the client it was issued to, the granted scope, and either an EHR
+// launch's patient or a signed-in user.
+type Context = { client_id: string; scope: string; patient?: string; encounter?: string; user?: User; nonce?: string };
+type Grant = Context & { challenge: string; redirect_uri: string; expires: number };
+type Token = { scope: string[]; patient?: string; expires: number };
 const launches = new Map<string, LaunchContext>();
+const logins = new Map<string, Omit<Grant, "user"> & { state: string }>();
 const codes = new Map<string, Grant>();
 const accessTokens = new Map<string, Token>();
-const refreshTokens = new Map<string, LaunchContext & { scope: string }>();
+const refreshTokens = new Map<string, Context>();
 const random = () => randomBytes(16).toString("base64url");
 
 function send(res: ServerResponse, status: number, body?: unknown, headers: Record<string, string> = {}) {
@@ -55,17 +69,40 @@ async function readForm(req: IncomingMessage) {
 }
 
 function authorize(res: ServerResponse, q: URLSearchParams, fhirBase: string) {
+  const client = [CLIENT, DASHBOARD_CLIENT].find((c) => c.client_id === q.get("client_id"));
   // Never redirect to an unregistered redirect_uri: that would hand the code to an attacker.
-  if (q.get("client_id") !== CLIENT.client_id || q.get("redirect_uri") !== CLIENT.redirect_uri)
+  if (!client || q.get("redirect_uri") !== client.redirect_uri)
     return oauthError(res, 400, "invalid_request", "unknown client_id or redirect_uri");
+  const state = q.get("state") ?? "";
   const back = (params: Record<string, string>) =>
-    redirect(res, `${CLIENT.redirect_uri}?${new URLSearchParams({ ...params, state: q.get("state") ?? "" })}`);
+    redirect(res, `${client.redirect_uri}?${new URLSearchParams({ ...params, state })}`);
   if (q.get("response_type") !== "code") return back({ error: "unsupported_response_type" });
   if (q.get("aud") !== fhirBase)
     return back({ error: "invalid_request", error_description: "aud must be the FHIR base" });
   if (q.get("code_challenge_method") !== "S256" || !q.get("code_challenge"))
     return back({ error: "invalid_request", error_description: "PKCE with S256 is required" });
   const requested = (q.get("scope") ?? "").split(" ").filter(Boolean);
+  const pending = {
+    client_id: client.client_id,
+    challenge: q.get("code_challenge") ?? "",
+    redirect_uri: client.redirect_uri,
+    expires: Date.now() + 60_000,
+  };
+
+  if (client === DASHBOARD_CLIENT) {
+    if (!requested.includes("openid"))
+      return back({ error: "invalid_scope", error_description: "sign-in needs the openid scope" });
+    const login = random();
+    logins.set(login, {
+      ...pending,
+      scope: requested.filter((s) => SIGN_IN_SCOPES.includes(s)).join(" "),
+      ...(q.get("nonce") ? { nonce: q.get("nonce") ?? "" } : {}),
+      state,
+      expires: Date.now() + 5 * 60_000,
+    });
+    return loginPage(res, login);
+  }
+
   const context = launches.get(q.get("launch") ?? "");
   // EHR launch only: the launch is what tells this server which patient the app is for.
   if (!requested.includes("launch") || !context)
@@ -74,17 +111,43 @@ function authorize(res: ServerResponse, q: URLSearchParams, fhirBase: string) {
   // shortcut: no login or approval screen; the "user" approves everything except DENIED_BY_USER.
   const granted = requested.filter((s) => !DENIED_BY_USER.includes(s));
   const code = random();
-  codes.set(code, {
-    scope: granted.join(" "),
-    ...context,
-    challenge: q.get("code_challenge") ?? "",
-    redirect_uri: CLIENT.redirect_uri,
-    expires: Date.now() + 60_000,
-  });
+  codes.set(code, { ...pending, scope: granted.join(" "), ...context });
   back({ code });
 }
 
-function issueTokens(res: ServerResponse, base: string, ctx: LaunchContext & { scope: string }) {
+// The sign-in page: pick one of the demo clinicians. The login id ties the answer to the authorize request.
+function loginPage(res: ServerResponse, login: string) {
+  const choices = DEMO_USERS.map(
+    (u, i) => `<label><input type="radio" name="user" value="${u.id}"${i ? "" : " checked"}> ${u.name}</label><br>`,
+  ).join("\n");
+  res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
+  res.end(`<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Sign in</title></head>
+<body style="font-family: system-ui; max-width: 28rem; margin: 4rem auto">
+<h1>Sign in to the care dashboard</h1>
+<form method="post" action="/login">
+<input type="hidden" name="login" value="${login}">
+<fieldset><legend>Choose a demo clinician</legend>
+${choices}
+</fieldset>
+<p><button type="submit">Sign in</button></p>
+</form></body></html>`);
+}
+
+async function login(req: IncomingMessage, res: ServerResponse) {
+  const form = await readForm(req);
+  const pending = logins.get(form.get("login") ?? "");
+  logins.delete(form.get("login") ?? ""); // a sign-in page answers once
+  const user = DEMO_USERS.find((u) => u.id === form.get("user"));
+  if (!pending || pending.expires < Date.now())
+    return oauthError(res, 400, "invalid_request", "unknown or expired sign-in");
+  if (!user) return oauthError(res, 400, "invalid_request", "unknown user");
+  const { state, ...grant } = pending;
+  const code = random();
+  codes.set(code, { ...grant, user, expires: Date.now() + 60_000 });
+  redirect(res, `${grant.redirect_uri}?${new URLSearchParams({ code, state })}`);
+}
+
+function issueTokens(res: ServerResponse, base: string, ctx: Context) {
   const scopes = ctx.scope.split(" ");
   const access_token = random();
   accessTokens.set(access_token, { scope: scopes, patient: ctx.patient, expires: Date.now() + 3600_000 });
@@ -94,18 +157,20 @@ function issueTokens(res: ServerResponse, base: string, ctx: LaunchContext & { s
     token_type: "Bearer",
     expires_in: 3600,
     scope: ctx.scope,
-    patient: ctx.patient,
+    ...(ctx.patient ? { patient: ctx.patient, need_patient_banner: false } : {}),
     ...(ctx.encounter ? { encounter: ctx.encounter } : {}),
-    need_patient_banner: false,
   };
+  const user = ctx.user ?? { id: "pr-1" };
   if (scopes.includes("openid") && scopes.includes("fhirUser"))
     body.id_token = signJwt({
       iss: `${base}/fhir`,
-      sub: "pr-1",
-      aud: CLIENT.client_id,
+      sub: user.id,
+      aud: ctx.client_id,
       iat: now,
       exp: now + 300,
-      fhirUser: `${base}/fhir/Practitioner/pr-1`,
+      ...(ctx.user ? { name: ctx.user.name } : {}),
+      ...(ctx.nonce ? { nonce: ctx.nonce } : {}),
+      fhirUser: `${base}/fhir/Practitioner/${user.id}`,
     });
   if (scopes.includes("offline_access") || scopes.includes("online_access")) {
     body.refresh_token = random();
@@ -114,16 +179,30 @@ function issueTokens(res: ServerResponse, base: string, ctx: LaunchContext & { s
   send(res, 200, body);
 }
 
-async function token(req: IncomingMessage, res: ServerResponse, base: string) {
+// Which client is calling the token endpoint: the confidential dashboard must prove itself with its secret
+// (HTTP Basic); the public demo app only names itself.
+function clientFor(req: IncomingMessage, form: URLSearchParams, dashboardSecret: string) {
+  const basic = /^Basic (.+)$/.exec(req.headers.authorization ?? "");
+  if (basic) {
+    const [id, secret] = Buffer.from(basic[1], "base64").toString().split(":");
+    const a = Buffer.from(secret ?? "");
+    const b = Buffer.from(dashboardSecret);
+    return id === DASHBOARD_CLIENT.client_id && a.length === b.length && timingSafeEqual(a, b) ? id : undefined;
+  }
+  return form.get("client_id") === CLIENT.client_id ? CLIENT.client_id : undefined;
+}
+
+async function token(req: IncomingMessage, res: ServerResponse, base: string, dashboardSecret: string) {
   const form = await readForm(req);
-  if (form.get("client_id") !== CLIENT.client_id) return oauthError(res, 401, "invalid_client", "unknown client_id");
+  const clientId = clientFor(req, form, dashboardSecret);
+  if (!clientId) return oauthError(res, 401, "invalid_client", "unknown client or wrong secret");
   const grantType = form.get("grant_type");
 
   if (grantType === "authorization_code") {
     const grant = codes.get(form.get("code") ?? "");
     codes.delete(form.get("code") ?? ""); // a code works once, even if this request fails
-    if (!grant || grant.expires < Date.now())
-      return oauthError(res, 400, "invalid_grant", "unknown, used or expired code");
+    if (!grant || grant.expires < Date.now() || grant.client_id !== clientId)
+      return oauthError(res, 400, "invalid_grant", "unknown, used or expired code, or issued to another client");
     if (form.get("redirect_uri") !== grant.redirect_uri)
       return oauthError(res, 400, "invalid_grant", "redirect_uri differs from the authorize request");
     const challenge = createHash("sha256")
@@ -134,7 +213,7 @@ async function token(req: IncomingMessage, res: ServerResponse, base: string) {
   }
   if (grantType === "refresh_token") {
     const ctx = refreshTokens.get(form.get("refresh_token") ?? "");
-    if (!ctx) return oauthError(res, 400, "invalid_grant", "unknown refresh_token");
+    if (!ctx || ctx.client_id !== clientId) return oauthError(res, 400, "invalid_grant", "unknown refresh_token");
     return issueTokens(res, base, ctx);
   }
   oauthError(res, 400, "unsupported_grant_type", "use authorization_code or refresh_token");
@@ -181,28 +260,33 @@ async function gateway(req: IncomingMessage, res: ServerResponse, url: URL, base
     return !!m && (m[1] === type || m[1] === "*") && (m[2] === "read" || m[2].includes(need));
   });
   if (!allowed) return outcome(res, 403, "forbidden", `no scope to ${id ? "read" : "search"} ${type}`);
+  // patient/ scopes only mean something with a launch patient; a sign-in token has neither.
+  const patient = tok.patient;
+  if (!patient) return outcome(res, 403, "forbidden", "this token has no patient context");
 
   if (id) {
     const up = await forward(`/${type}/${id}`);
     // Outside the compartment looks like "not found", so the app cannot probe for other patients' ids.
-    if (up?.status === 200 && patientId(JSON.parse(up.body)) !== tok.patient)
+    if (up?.status === 200 && patientId(JSON.parse(up.body)) !== patient)
       return outcome(res, 404, "not-found", `${type}/${id} not found`);
     return reply(up);
   }
   // The gateway sets patient= itself: a search can never reach past the launch patient, whatever the app sent.
   const params = new URLSearchParams(url.search);
   const asked = params.get("patient");
-  if (asked && asked !== tok.patient)
+  if (asked && asked !== patient)
     return outcome(res, 403, "forbidden", "patient/ scopes cover the launch patient only");
-  params.set("patient", tok.patient);
+  params.set("patient", patient);
   reply(await forward(`/${type}?${params}`));
 }
 
-export function createAuthHandler(opts: { upstream: string }) {
-  return (req: IncomingMessage, res: ServerResponse) => handle(req, res, opts.upstream);
+export function createAuthHandler(opts: { upstream: string; dashboardSecret?: string }) {
+  // shortcut: a dev default secret; set DASHBOARD_CLIENT_SECRET in any shared deployment
+  const secret = opts.dashboardSecret ?? process.env.DASHBOARD_CLIENT_SECRET ?? "dev-dashboard-secret";
+  return (req: IncomingMessage, res: ServerResponse) => handle(req, res, opts.upstream, secret);
 }
 
-async function handle(req: IncomingMessage, res: ServerResponse, upstream: string) {
+async function handle(req: IncomingMessage, res: ServerResponse, upstream: string, dashboardSecret: string) {
   const url = new URL(req.url ?? "/", "http://localhost");
   const base = `http://${req.headers.host}`;
   const path = url.pathname;
@@ -225,10 +309,12 @@ async function handle(req: IncomingMessage, res: ServerResponse, upstream: strin
       token_endpoint: `${base}/token`,
       grant_types_supported: ["authorization_code", "refresh_token"],
       code_challenge_methods_supported: ["S256"],
+      token_endpoint_auth_methods_supported: ["none", "client_secret_basic"],
       scopes_supported: ["openid", "fhirUser", "launch", "offline_access", "patient/*.rs"],
       capabilities: [
         "launch-ehr",
         "client-public",
+        "client-confidential-symmetric",
         "context-ehr-patient",
         "context-ehr-encounter",
         "sso-openid-connect",
@@ -238,7 +324,8 @@ async function handle(req: IncomingMessage, res: ServerResponse, upstream: strin
     });
   if (req.method === "GET" && path === "/jwks") return send(res, 200, { keys: [jwk] });
   if (req.method === "GET" && path === "/authorize") return authorize(res, url.searchParams, `${base}/fhir`);
-  if (req.method === "POST" && path === "/token") return token(req, res, base);
+  if (req.method === "POST" && path === "/login") return login(req, res);
+  if (req.method === "POST" && path === "/token") return token(req, res, base, dashboardSecret);
   if (path.startsWith("/fhir/")) return gateway(req, res, url, base, upstream);
   send(res, 404, { error: "not found" });
 }
