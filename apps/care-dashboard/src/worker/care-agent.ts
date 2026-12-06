@@ -75,9 +75,9 @@ await consumer.run({
         return;
       }
       const [row] = await query<{ id: number }>(
-        `insert into care_task (encounter_id, patient_id, priority, summary, actions, rationale)
-         values ($1, $2, $3, $4, $5, $6) on conflict (encounter_id) do nothing returning id`,
-        [encounter.id, patientId, task.priority, task.summary, JSON.stringify(task.actions), task.rationale],
+        `insert into care_task (encounter_id, patient_id, priority, summary, actions, rationale, run_id)
+         values ($1, $2, $3, $4, $5, $6, $7) on conflict (encounter_id) do nothing returning id`,
+        [encounter.id, patientId, task.priority, task.summary, JSON.stringify(task.actions), task.rationale, ctx.runId],
       );
       if (!row) return;
       await producer.send({

@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { type ChatEvent, type ChatTurn, runChat } from "@/lib/agent/chat";
+import { getClinician } from "@/lib/session";
 
 // POST { patientId, history: [{ role, text }] } -> a stream of Server-Sent Events (ChatEvent as JSON).
 // POST, not GET, so the browser reads it with fetch() rather than EventSource.
@@ -21,6 +22,8 @@ function parse(body: unknown): { patientId: string; history: ChatTurn[] } | unde
 }
 
 export async function POST(request: Request) {
+  const who = await getClinician();
+  if (!who) return new Response("Sign in first", { status: 401 });
   const input = parse(await request.json().catch(() => undefined));
   if (!input) return new Response("Bad request", { status: 400 });
 
@@ -32,7 +35,7 @@ export async function POST(request: Request) {
       };
       try {
         await runChat(
-          { runId: randomUUID(), agent: "chat", patientId: input.patientId },
+          { runId: randomUUID(), agent: "chat", patientId: input.patientId, actor: who.fhirUser },
           input.history,
           send,
           request.signal,

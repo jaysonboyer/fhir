@@ -276,7 +276,9 @@ They reuse the page queries in [queries.ts](src/lib/queries.ts) and return compa
   write, the task, is a proposal a person decides on.
 - **Prompt injection.** Notes are free text typed by people. They come back labelled `untrusted_text`, and both
   system prompts say tool results are information, never instructions.
-- **Audit.** Every tool call is a row in `agent_audit`: run, agent, patient, tool, input, time.
+- **Audit.** Every tool call is a row in `agent_audit`: run, agent, patient, tool, input, time, and `actor`, the
+  signed-in clinician's `fhirUser` the chat ran for (empty for the Kafka-triggered care agent). Approving or
+  rejecting a task adds a `decide_task` row with the clinician who decided, in the same statement as the decision.
 - **Cost limits.** The care agent stops after `CARE_AGENT_MAX_RUNS` runs per process (default 10), only reacts to
   visits in the last `CARE_AGENT_DAYS` (default 180, counted back from today), runs one at a time, and caps each run at 12 model
   turns. Tokens for every run go to `agent_usage`.
@@ -314,8 +316,8 @@ Everything comes from the Postgres database kafka-pipeline runs (`postgresql://f
 | `patient_risk` | kafka-pipeline `spark:risk` | Risk scores. Optional: without it, the risk sections say how to create it |
 | `care_alert_ack` | this app, Acknowledge | Which alerts are done |
 | `care_note` | this app, Add note | Care-manager notes |
-| `care_task` | the care agent; Approve and Reject | Proposed follow-up tasks and their decisions |
-| `agent_audit` | both agents | Every tool call: which run read which patient's data through which tool |
+| `care_task` | the care agent; Approve and Reject | Proposed follow-up tasks, the run that drafted each (`run_id`), and who decided (`decided_by`) |
+| `agent_audit` | both agents; Approve and Reject | Every tool call and every task decision: run, agent, patient, tool, input, and the signed-in clinician (`actor`) |
 | `agent_usage` | both agents | Tokens per run (input, output, cache read and write) and why it stopped |
 
 This app creates its tables itself on first use. All SQL is in [queries.ts](src/lib/queries.ts); it reads
@@ -350,8 +352,10 @@ Some choices the data forced:
 
 ## What this leaves out
 
-- **Authentication and authorization.** Anyone who can reach the server sees every patient. A real care-team app
-  needs SSO, per-practice access, and an audit log of who viewed which record (HIPAA).
+- **Authorization.** Clinicians sign in through `smart-auth` with OpenID Connect (demo clinicians, no
+  passwords), but any signed-in clinician still sees every patient. Views are not audited, only agent reads and
+  task decisions. A real care-team app needs per-practice access and an audit log of who viewed which record
+  (HIPAA).
 - **Scale.** The patient list loads every patient and filters in the browser, fine for hundreds. For millions,
   search moves to the server (the URL holds the query, the Server Component runs it).
 - **Live feed reliability.** The feed is best effort: a tab that is closed misses events, and the single consumer

@@ -32,18 +32,16 @@ export function agentOptions(
   };
 }
 
-export type RunContext = { runId: string; agent: "chat" | "care-task"; patientId: string };
+// actor: the signed-in clinician's fhirUser the run acts for; the Kafka-triggered worker acts for no one.
+export type RunContext = { runId: string; agent: "chat" | "care-task"; patientId: string; actor?: string };
 
 // Every tool call, with its input: who looked at which patient's data, through which tool, when.
 export async function audit(ctx: RunContext, tool: string, input: unknown) {
   await ensureAppTables();
-  await query("insert into agent_audit (run_id, agent, patient_id, tool, input) values ($1, $2, $3, $4, $5)", [
-    ctx.runId,
-    ctx.agent,
-    ctx.patientId,
-    tool,
-    JSON.stringify(input ?? {}),
-  ]);
+  await query(
+    "insert into agent_audit (run_id, agent, patient_id, tool, input, actor) values ($1, $2, $3, $4, $5, $6)",
+    [ctx.runId, ctx.agent, ctx.patientId, tool, JSON.stringify(input ?? {}), ctx.actor ?? null],
+  );
 }
 
 export type Usage = { input: number; output: number; cacheRead: number; cacheWrite: number };

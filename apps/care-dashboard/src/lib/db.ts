@@ -60,7 +60,10 @@ const APP_TABLES = `
       patient_id text not null,
       text text not null,
       created_at timestamptz not null default now()
-    );`;
+    );
+    -- Added with clinician sign-in; "if not exists" upgrades a database created before it.
+    alter table care_task add column if not exists run_id text, add column if not exists decided_by text;
+    alter table agent_audit add column if not exists actor text; -- the clinician's fhirUser; null for the worker`;
 
 // Runs once per process, and again when the SQL above changes: hot reload keeps globalThis, so a cache keyed
 // only on "already ran" would never create a table added during development.
