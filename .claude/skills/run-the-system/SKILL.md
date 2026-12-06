@@ -60,8 +60,9 @@ Each check is a command and the output that means that part works.
 3. **Postgres has the replay.** After pressing Enter in the producer pane:
    `psql postgres://fhir:fhir@localhost:5433/fhir -c "select type, count(*) from fhir_resource group by 1"`
    returns one row per resource type, `Patient` matching the number of bundles in `.cache/fhir/`.
-4. **Dashboard.** http://localhost:3006 shows the population dashboard; `curl -s -o /dev/null -w '%{http_code}' localhost:3006`
-   prints `200`.
+4. **Dashboard.** http://localhost:3006 sends you to smart-auth's sign-in page; pick a clinician and you land on
+   the population dashboard with their name in the nav. `curl -s -o /dev/null -w '%{http_code} %{redirect_url}' localhost:3006`
+   prints `307 http://localhost:3006/auth/login?returnTo=%2F`. A `502` from `/auth/login` means smart-auth is down.
 5. **FHIR server.** `curl -s '127.0.0.1:3007/fhir/Patient?_count=1' | jq .total` prints the number of
    patients (more than 0 after a replay). A `500` means Postgres is not reachable; check the containers.
 6. **SMART launch.** `pnpm --filter smart-auth demo` walks an EHR launch for the first patient and ends with

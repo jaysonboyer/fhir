@@ -57,6 +57,12 @@ pre {
   background: var(--card);
   border-bottom: 1px solid var(--border);
 }
+.nav .signed-in {
+  margin-left: auto;
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
 .shell {
   display: grid;
   grid-template-columns: 1fr 340px;

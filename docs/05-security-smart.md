@@ -291,6 +291,22 @@ environment this course was written in.
    asked for and sets `patient=` to the patient in the token, and refuses a search that names
    anyone else. A single read is checked the same way: a record from outside the patient's
    compartment answers `404`, not `403`, so an app cannot probe which ids exist.
+6. Sign in to the care dashboard. With the system running, open http://localhost:3006. The
+   dashboard sends you to [apps/smart-auth](../apps/smart-auth/src/server.ts), which shows a
+   page of demo clinicians; pick one and you are back on the dashboard with their name in the
+   nav. In DevTools' **Network** tab find `auth/login`, `authorize`, `login` and
+   `auth/callback`. You will not see the token response or the `id_token`: the dashboard
+   exchanges the code on its own server, with its client secret, and checks the `id_token`'s
+   signature, issuer, audience and `nonce` there
+   ([apps/care-dashboard/src/lib/auth.ts](../apps/care-dashboard/src/lib/auth.ts)). Its
+   cookie holds only the clinician's name and `fhirUser`.
+
+   **Sign-in is not a launch.** The dashboard is a confidential client that wants to know
+   *who* the user is, so it asks for `openid fhirUser` and nothing else, and smart-auth grants
+   it no `patient/` scopes. It reads its own database, as a real EHR does. A launched app
+   wants the opposite: access to *one patient's* data, with the user's identity as an extra.
+   The `fhirUser` from sign-in is what the dashboard writes into its audit log when a
+   clinician approves a task the care agent drafted.
 
 ## Check yourself
 

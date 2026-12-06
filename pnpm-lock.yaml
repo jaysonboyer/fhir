@@ -68,6 +68,9 @@ importers:
       babel-plugin-react-compiler:
         specifier: ^1.0.0
         version: 1.0.0
+      smart-auth:
+        specifier: workspace:*
+        version: link:../smart-auth
 
   apps/cds-services: {}
 
