@@ -39,7 +39,7 @@ Don't present it as production work.
 
 ## Order of work
 
-1. **Spec step 5 plus the latency work.** This is the CDS Hooks gap the Natera interviewer asked about.
+1. **Spec step 5 plus the latency work.** CDS Hooks is the biggest gap in the list, so it comes first.
 2. **Spec step 6:** profiles and extensions with SUSHI.
 3. **Spec steps 4 and 10, then the Epic sandbox app.** Step 4 now keeps `cerner-smart-app`, and the plan's
    Task 3 records its code-console registration. The Epic app follows its model: one app per vendor sandbox,
