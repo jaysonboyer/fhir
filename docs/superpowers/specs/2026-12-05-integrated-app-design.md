@@ -109,7 +109,7 @@ v2 ADT feed ─► v2-to-fhir ──────────┤
 | `rest-semantics` | Its read/search/conditional-update behaviour moves into the new FHIR server; the app is removed. |
 | `v2-to-fhir` | A second producer: HL7 v2 ADT messages converted to FHIR and published to Kafka. |
 | `validation` | A pipeline stage; invalid resources go to the existing dead-letter queue. |
-| `cerner-smart-app` | Removed; docs link the Cerner SMART tutorial. |
+| `cerner-smart-app` | Stays as the vendor-sandbox app (Oracle Health code console). Changed 2026-12-09; was "Removed". |
 | `cds-services-java` | Removed; docs link the Cerner CDS Services tutorial. |
 
 ## Skills (decided)
@@ -137,7 +137,7 @@ Each step is one PR, ships its code, tests and docs update together, and leaves 
 | 1 | FHIR server over `fhir_resource` (read, search, paging, conditional update from `rest-semantics`); remove `rest-semantics` | 0 | 03 |
 | 2 | `smart-auth` protects the FHIR server; scopes and patient compartment enforced on real data | 1 | 05 |
 | 3 | Dashboard signs clinicians in through `smart-auth` (OIDC, `fhirUser`); approvals in `agent_audit` record who | 2 | 05 |
-| 4 | Dashboard launches `smart-app` (EHR launch with the open patient); remove `cerner-smart-app` | 2 | 05, 10 |
+| 4 | Dashboard launches `smart-app` (EHR launch with the open patient); keep `cerner-smart-app` as the vendor-sandbox app | 2 | 05, 10 |
 | 5 | Dashboard calls `cds-services` on patient-view; HbA1c care-gap rule shared with the pipeline; remove `cds-services-java` | 1 | 06, 10 |
 | 6 | `validation` as a pipeline stage to the DLQ; FSH profile with SUSHI (PhenoML skill) | 0 | 04 |
 | 7 | `v2-to-fhir` as a second producer | 0 | 01, 08 |
@@ -176,8 +176,9 @@ Marked as Claude's calls, for Jay to confirm or overturn:
   so and explains the inline alternative (a raw topic, then validate, then the validated topics).
 - **The dashboard keeps reading Postgres with SQL.** A real EHR reads its own database; FHIR is its external
   API, used by third-party apps (smart-app) and by the agents from step 10. Module 8 names this split.
-- **`pnpm test` does not need Docker.** Unit tests run against in-memory data or fixtures. Tests that need
-  Postgres or Kafka go under a separate `pnpm test:integration` that `pnpm demo`'s stack satisfies.
+- ~~**`pnpm test` does not need Docker.**~~ Overturned by Jay, 2026-12-06: tests may need the running
+  system (`pnpm demo`'s stack). Unit tests still use in-memory data where that is enough; a test that is only
+  meaningful against the real system (for example a browser walking the dashboard's EHR launch) runs against it.
 - **PhenoML's skill installs as a plugin.** Its README installs it from a marketplace:
   `/plugin marketplace add TopologyHealth/ClaudeFHIRSkill`, then `fhir-developer-skills@ClaudeFHIRSkill`.
   PR 0 confirms which org is canonical (TopologyHealth or PhenoML) before writing it into
